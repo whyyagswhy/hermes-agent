@@ -4060,6 +4060,41 @@ def _process_due_job(job: dict, adapters, loop, verbose: bool) -> bool:
     return run_one_job(claimed_job, adapters=adapters, loop=loop, verbose=verbose)
 
 
+def _record_skipped_occurrence(job: dict, job_label: str) -> None:
+    """Best-effort ledger note for an occurrence skipped as already-running (#127723).
+
+    The tick advances ``next_run_at`` before dispatch (at-most-once), so a due
+    occurrence refused here — a prior tick's run is still in flight — would otherwise
+    vanish with no execution row. A ``missed`` row books it without pretending an
+    attempt failed: ``latest_execution`` and the stale-claim sweep ignore these notes,
+    and ``completed_occurrence`` honours only completed rows. A queued manual fire
+    (no scheduled instant) is not a scheduled occurrence and books nothing. Never
+    raises: a degraded ledger must not break the tick.
+    """
+    scheduled_instant = job.get("_scheduled_instant")
+    if not scheduled_instant:
+        return
+    try:
+        from cron.jobs import clear_pending_slot
+
+        clear_pending_slot(str(job["id"]))
+    except Exception as exc:
+        logger.debug(
+            "Could not clear pending slot for job '%s': %s", job_label, exc, exc_info=True)
+    try:
+        from cron.executions import record_missed_occurrences
+
+        record_missed_occurrences(
+            str(job["id"]),
+            count=1,
+            first_instant=scheduled_instant,
+            detail=f"job '{job_label}' already running — skipped scheduled occurrence",
+        )
+    except Exception as exc:
+        logger.debug(
+            "Could not record skipped occurrence for job '%s': %s", job_label, exc, exc_info=True)
+
+
 def _submit_with_guard(job: dict, pool: concurrent.futures.ThreadPoolExecutor, process_job):
     """Submit with the in-flight dedup guard; None if a prior tick's run is still in flight.
     Running-set membership is released in the worker's finally."""
@@ -4108,6 +4143,7 @@ def _submit_with_guard(job: dict, pool: concurrent.futures.ThreadPoolExecutor, p
     registration_owner = object()
     if not try_register_running_job(job_id, owner=registration_owner):
         logger.info("Job '%s' already running — skipping", job_label)
+        _record_skipped_occurrence(job, job_label)
         return None
     # The home the claim was registered under. The pool worker's ``finally`` runs OUTSIDE
     # ``ctx.run``, where the per-profile cron scope is not bound, so releasing without it would

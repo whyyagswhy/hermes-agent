@@ -721,8 +721,14 @@ def get_execution(execution_id: str) -> Optional[dict[str, Any]]:
 
 
 def latest_execution(job_id: str) -> Optional[dict[str, Any]]:
-    rows = list_executions(job_id=job_id, limit=1)
-    return rows[0] if rows else None
+    # A ``missed`` row is the scheduler's note about skipped slots, not an attempt.
+    with _transaction() as conn:
+        row = conn.execute(
+            """SELECT * FROM executions WHERE job_id=? AND status != 'missed'
+               ORDER BY julianday(claimed_at) DESC, claimed_at DESC, id DESC LIMIT 1""",
+            (str(job_id),),
+        ).fetchone()
+    return dict(row) if row is not None else None
 
 
 def live_inflight_execution(job_id: str) -> Optional[dict[str, Any]]:
@@ -795,7 +801,7 @@ def latest_executions(job_ids: list[str]) -> dict[str, dict[str, Any]]:
                              PARTITION BY job_id
                              ORDER BY julianday(claimed_at) DESC, claimed_at DESC, id DESC
                            ) AS rn
-                    FROM executions WHERE job_id IN ({placeholders}))
+                    FROM executions WHERE job_id IN ({placeholders}) AND status != 'missed')
                   WHERE rn=1)""",
             clean,
         ).fetchall()

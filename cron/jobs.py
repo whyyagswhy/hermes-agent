@@ -2410,6 +2410,21 @@ def note_fire_forward_failure(job_id: str, detail: str) -> bool:
     return _with_job(job_id, apply, False)
 
 
+def clear_pending_slot(job_id: str) -> bool:
+    """Drop the due scan's unclaimed-slot stamp without touching the rest of the job.
+
+    Called when an occurrence was skipped on purpose (already running) and booked as
+    missed: the slot must not later be restored and fired (#127723)."""
+    def apply(jobs, _i, job):
+        if "pending_slot" not in job:
+            return False
+        job.pop("pending_slot", None)
+        save_jobs(jobs)
+        return True
+
+    return bool(_with_job(job_id, apply, False))
+
+
 def _record_run_outcome(
     job: dict[str, Any], success: bool, error: Optional[str], delivery_error: Optional[str],
     status: Optional[str], now: str, *, silent: bool = False,
