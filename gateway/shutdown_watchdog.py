@@ -234,16 +234,22 @@ def _liveness_memory_snapshot(out: dict[str, Any]) -> None:
     try:
         mem = sample_memory()
         psi = sample_pressure_stall()
-        pressure = classify_pressure(mem.get("mem_available_kib"), mem.get("mem_total_kib"))
+        pressure = classify_pressure(
+            mem.get("mem_available_kib"),
+            mem.get("mem_total_kib"),
+            mem.get("swap_used_kib"),
+            mem.get("swap_total_kib"),
+        )
         out["snapshot"] = {"mem": mem, "psi": psi, "host_memory_pressure": pressure}
         if pressure != PRESSURE_CRITICAL:
             return
-        mib = [_mb(mem.get(key)) for key in ("mem_available_kib", "mem_total_kib", "rss_kib")]
+        mib = [_mb(mem.get(key)) for key in (
+            "mem_available_kib", "mem_total_kib", "rss_kib", "swap_used_kib", "swap_total_kib")]
         logger.error(  # ERROR, not CRITICAL: the kill itself is the one CRITICAL line
             "Host memory pressure is critical at the liveness-watchdog kill (MemAvailable %s MiB "
-            "of %s MiB, gateway RSS %s MiB, PSI memory full avg10=%s): a restart frees only the "
-            "gateway's own memory; if other processes hold the rest, the next gateway will be "
-            "starved the same way.",
+            "of %s MiB, gateway RSS %s MiB, swap %s MiB of %s MiB, PSI memory full avg10=%s): a "
+            "restart frees only the gateway's own memory; if other processes hold the rest, the "
+            "next gateway will be starved the same way.",
             *("n/a" if value is None else value for value in mib),
             psi.get("memory", {}).get("full_avg10", "n/a"))
     except Exception:

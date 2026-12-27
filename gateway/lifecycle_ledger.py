@@ -65,7 +65,7 @@ def _proc_fields(path: str, wanted: dict[str, str]) -> dict[str, int]:
 
 
 def sample_memory() -> dict[str, Any]:
-    """Cheap /proc snapshot (KiB): own RSS + MemTotal/MemAvailable + swap used.  Linux-only
+    """Cheap /proc snapshot (KiB): own RSS + MemTotal/MemAvailable + swap used/total.  Linux-only
     (``{}`` elsewhere), never raises; the 30s heartbeat embeds it so OOM cycles are classifiable."""
     sample = _proc_fields("/proc/self/status", {"VmRSS": "rss_kib"})
     mem = _proc_fields("/proc/meminfo", {"MemTotal": "mem_total_kib", "MemAvailable": "mem_available_kib",
@@ -74,6 +74,7 @@ def sample_memory() -> dict[str, Any]:
     sample.update(mem)
     if swap_total is not None and swap_free is not None:
         sample["swap_used_kib"] = swap_total - swap_free
+        sample["swap_total_kib"] = swap_total
     return sample
 
 
@@ -270,16 +271,14 @@ def _pid_is_sentinel_owner(pid: Any, start_time: Any, create_time: Any) -> bool:
 
 
 def _suspected_oom(mem: dict[str, Any]) -> bool:
-    """Heuristic only (classification stays with the reader); thresholds are
-    memory_status' "critical" tier so a live warning and a post-mortem verdict agree."""
-    from gateway.memory_status import _CRITICAL_AVAILABLE_FRACTION, _CRITICAL_AVAILABLE_KIB
+    """Heuristic only (classification stays with the reader): the last sample read as
+    memory_status' "critical" tier, so a live warning and a post-mortem verdict agree."""
+    from gateway.memory_status import classify_pressure
 
-    total, avail = mem.get("mem_total_kib"), mem.get("mem_available_kib")
-    if not isinstance(avail, int):
-        return False
-    return avail < _CRITICAL_AVAILABLE_KIB or (
-        isinstance(total, int) and total > 0 and avail / total < _CRITICAL_AVAILABLE_FRACTION
-    )
+    return classify_pressure(
+        mem.get("mem_available_kib"), mem.get("mem_total_kib"),
+        mem.get("swap_used_kib"), mem.get("swap_total_kib"),
+    ) == "critical"
 
 
 def detect_unclean_exit(home: Optional[Path] = None) -> Optional[dict[str, Any]]:
