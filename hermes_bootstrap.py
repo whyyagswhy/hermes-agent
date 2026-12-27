@@ -31,6 +31,12 @@ _IS_WINDOWS = sys.platform == "win32"
 _bootstrap_applied = False
 _HAPPY_EYEBALLS_DELAY_SECONDS = 0.25
 _URLLIB3_CONNECTION_MODULE = "urllib3.util.connection"
+_RELAUNCHED_ENV = "HERMES_RELAUNCHED"
+
+# A direct-exec relaunch starts through the shell shim, not runpy in this
+# interpreter, so the one-relaunch loop guard crosses the exec in the environment.
+if os.environ.pop(_RELAUNCHED_ENV, None):
+    sys.__dict__["_hermes_relaunched"] = True
 
 
 def _interleave_addrinfos(addrinfos: list[tuple]) -> list[tuple]:
@@ -826,7 +832,12 @@ if not _pm_repair:
                 from hermes_cli.update_lock import call_relaunched
 
                 raise RelaunchExit(call_relaunched(_command))
-            os.execv(str(_launch_python), _command)
+            # Exec the command itself, not the sync interpreter: a shell-shim
+            # relaunch execs the launcher directly (command[0] is the shim),
+            # while every other shape starts with the sync interpreter.
+            if _command[0] != str(_launch_python):
+                os.environ[_RELAUNCHED_ENV] = "1"
+            os.execv(_command[0], _command)
     except Exception as exc:
         if isinstance(exc, PermissionError) and (message := install_state_permission_message(_root, exc)):
             print(f"hermes: {message}", file=sys.stderr)

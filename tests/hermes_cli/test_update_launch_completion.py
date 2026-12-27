@@ -457,6 +457,82 @@ def test_relaunch_runs_zip_launchers_and_preserves_interpreter_options(tmp_path)
     assert json.loads(result.stdout) == [["arg with spaces"], True, 1]
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell-shim launchers need exec")
+def test_relaunch_execs_shell_shim_directly(tmp_path):
+    import shlex
+    probe = tmp_path / "probe.py"
+    probe.write_text("import json, sys\nprint(json.dumps(sys.argv[1:]))\n")
+    shim = tmp_path / "hermes"
+    shim.write_text("#!/bin/sh\nexec " + shlex.join([sys.executable, str(probe)]) + ' "$@"\n')
+    shim.chmod(0o755)
+    original = [sys.executable, str(shim), "arg with spaces"]
+    command = venv_sync.relaunch_command(
+        Path(sys.executable), tmp_path, [str(shim), "arg with spaces"], original, None
+    )
+    assert command[0] == str(shim), command
+    assert "runpy" not in " ".join(command), command
+    result = subprocess.run(command, capture_output=True, text=True, timeout=30, check=False)
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == ["arg with spaces"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX bootstrap execs the relaunch command itself")
+def test_bootstrap_execs_shell_shim_command_itself(tmp_path):
+    import shlex
+    repo = Path(venv_sync.__file__).resolve().parent.parent
+    probe = tmp_path / "probe.py"
+    probe.write_text("import json, sys\nprint(json.dumps(sys.argv[1:]))\n")
+    shim = tmp_path / "hermes"
+    shim.write_text("#!/bin/sh\nexec " + shlex.join([sys.executable, str(probe)]) + ' "$@"\n')
+    shim.chmod(0o755)
+    runner = tmp_path / "bootstrap_probe.py"
+    runner.write_text(
+        "import json, os, sys\n"
+        f"sys.path.insert(0, {str(repo)!r})\n"
+        "from pathlib import Path\n"
+        "from hermes_cli import venv_sync\n"
+        "sys.argv = [sys.argv[1], 'arg with spaces']\n"
+        "sys.modules['__main__'].__spec__ = None\n"
+        "venv_sync.prepare_launch = lambda root, argv: Path(sys.executable)\n"
+        "seen = {}\n"
+        "class Captured(BaseException):\n"
+        "    pass\n"
+        "def capture(path, argv):\n"
+        "    seen.update(path=path, argv=argv, marker=os.environ.get('HERMES_RELAUNCHED'))\n"
+        "    raise Captured\n"
+        "os.execv = capture\n"
+        "bootstrap = Path(venv_sync.__file__).resolve().parent.parent / 'hermes_bootstrap.py'\n"
+        "try:\n"
+        "    exec(compile(bootstrap.read_text(), str(bootstrap), 'exec'),"
+        " {'__file__': str(bootstrap), '__name__': 'hermes_bootstrap_relaunch_probe'})\n"
+        "except Captured:\n"
+        "    pass\n"
+        "print('RESULT ' + json.dumps(seen))\n",
+        encoding="utf-8",
+    )
+    env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": str(tmp_path),
+           "HERMES_HOME": str(tmp_path / "home")}
+    result = subprocess.run(
+        [sys.executable, str(runner), str(shim)], env=env,
+        capture_output=True, text=True, timeout=60, check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    line = next(line for line in reversed(result.stdout.splitlines()) if line.startswith("RESULT "))
+    seen = json.loads(line.removeprefix("RESULT "))
+    assert seen["path"] == str(shim), seen
+    assert seen["argv"][0] == str(shim), seen
+    assert seen["marker"] == "1", seen
+    marker_probe = subprocess.run(
+        [sys.executable, "-c",
+         f"import os, sys; os.environ['HERMES_RELAUNCHED'] = '1'; sys.path.insert(0, {str(repo)!r});"
+         " import hermes_bootstrap;"
+         " print('MARKER', getattr(sys, '_hermes_relaunched', False), os.environ.get('HERMES_RELAUNCHED'))"],
+        env=env, capture_output=True, text=True, timeout=60, check=False,
+    )
+    assert marker_probe.returncode == 0, marker_probe.stderr
+    assert marker_probe.stdout.strip().splitlines()[-1] == "MARKER True None", marker_probe.stdout
+
+
 def test_live_old_update_blocks_launch_sync(tmp_path, monkeypatch):
     import pm
     root = tmp_path / "checkout"
