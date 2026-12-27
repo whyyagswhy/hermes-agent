@@ -138,7 +138,15 @@ def _latest_payload(conn: sqlite3.Connection, room_id: str, kind: str, before_se
     if before_seq is not None:
         sql, params = sql + " AND seq<?", (*params, int(before_seq))
     row = conn.execute(sql + " ORDER BY seq DESC LIMIT 1", params).fetchone()
-    return None if row is None else json.loads(row["payload_json"])
+    if row is None:
+        return None
+    try:
+        payload = json.loads(row["payload_json"])
+    except (TypeError, ValueError) as exc:
+        raise HostedRoomError("stored room event payload is invalid") from exc
+    if not isinstance(payload, dict):
+        raise HostedRoomError("stored room event payload is invalid")
+    return payload
 
 
 def _event_content(row: sqlite3.Row) -> tuple[Any, Any, Any, Any]:
@@ -441,7 +449,12 @@ def _attempt_homes(conn: sqlite3.Connection, room_id: str, member_id: str,
     tasks = table_exists(conn, 'hosted_room_driver_tasks')
     for key, home in conn.execute('SELECT key, value FROM state_meta WHERE substr(key, 1, length(?))=?',
                                   (prefix, prefix)).fetchall():
-        task_id, generation = json.loads(key[len(MEMBER_HOMES_PREFIX):])[2:]
+        try:
+            task_id, generation = json.loads(key[len(MEMBER_HOMES_PREFIX):])[2:]
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(task_id, str) or not isinstance(generation, int):
+            continue
         row = conn.execute('SELECT status, execution_generation FROM hosted_room_driver_tasks '
                            'WHERE room_id=? AND task_id=?', (room_id, task_id)).fetchone() if tasks else None
         found[key] = (home, row is not None and row[0] in statuses and row[1] == generation)
@@ -628,7 +641,12 @@ class SQLiteHostedRoomRepository:
 
         def write(conn: sqlite3.Connection) -> None:
             row = conn.execute('SELECT value FROM state_meta WHERE key=?', (key,)).fetchone()
-            homes = json.loads(row[0]) if row is not None else []
+            try:
+                homes = json.loads(row[0]) if row is not None else []
+            except (TypeError, ValueError) as exc:
+                raise HostedRoomError("stored member homes payload is invalid") from exc
+            if not isinstance(homes, list) or not all(isinstance(item, str) for item in homes):
+                raise HostedRoomError("stored member homes payload is invalid")
             if home not in homes:
                 conn.execute('INSERT OR REPLACE INTO state_meta(key,value) VALUES(?,?)',
                              (key, json.dumps([*homes, home])))
@@ -794,8 +812,14 @@ class SQLiteHostedRoomRepository:
 
         def write(conn: sqlite3.Connection) -> dict[str, Any]:
             first = _load_event(conn, room_id, event_id)
-            original = (json.loads(first["payload_json"])
-                        if first is not None and first["kind"] == CONTEXT_EVENT_KIND else None)
+            original = None
+            if first is not None and first["kind"] == CONTEXT_EVENT_KIND:
+                try:
+                    original = json.loads(first["payload_json"])
+                except (TypeError, ValueError) as exc:
+                    raise HostedRoomError("stored room settings payload is invalid") from exc
+                if not isinstance(original, dict):
+                    raise HostedRoomError("stored room settings payload is invalid")
             current = ({**_EMPTY_CONTEXT, **original} if original is not None
                        else context_from_payload(_latest_payload(conn, room_id, CONTEXT_EVENT_KIND, None)))
             context = validate_context(
@@ -953,7 +977,13 @@ class SQLiteHostedRoomRepository:
         with translated(), self._store.holder()._read_ctx() as conn:
             row = conn.execute('SELECT value FROM state_meta WHERE key=?',
                                (_member_homes_key(room_id, member_id),)).fetchone()
-        return tuple(json.loads(row[0])) if row is not None else ()
+        if row is None:
+            return ()
+        try:
+            homes = json.loads(row[0])
+        except (TypeError, ValueError):
+            return ()
+        return tuple(homes) if isinstance(homes, list) and all(isinstance(item, str) for item in homes) else ()
 
     # The home recorded for one attempt, or None.
     def attempt_home(self, *, room_id: str, member_id: str, task_id: str, generation: int) -> str | None:
