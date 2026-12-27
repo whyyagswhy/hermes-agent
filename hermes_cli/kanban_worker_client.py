@@ -14,7 +14,7 @@ from pathlib import Path
 import sqlite3
 import sys
 import time
-from typing import Optional
+from typing import Callable, Optional
 
 # A worker that loses its owner (a dropped socket, a restart, `hermes update` draining it or a new
 # owner still starting) waits for it instead of exiting: the condition is the host's, not the card's,
@@ -39,15 +39,17 @@ def admission_answer_budget():
 @dataclass
 class _Claim:
     """What the owner has said about this attempt, carried across connections."""
-    answered: float  # monotonic time of the owner's last answer
+    answered: float  # awake time of the owner's last answer
+    clock: Callable[[], float] = time.monotonic
     session_id: Optional[str] = None
     admission_id: Optional[str] = None
 
     def silent_for(self):
-        return time.monotonic() - self.answered
+        return self.clock() - self.answered
 
 
 async def run(params, board_db):
+    from agent import sleep_clock
     from agent.retry_utils import jittered_backoff
     from hermes_cli.gateway_client import connect_gateway, GatewayClientError, outside_restart_wait
     from hermes_cli.gateway_owner_restart import restartable
@@ -57,8 +59,9 @@ async def run(params, board_db):
     # A lost socket is not a lost attempt, and exiting here would let ``_watch_submitter`` end the
     # owner's in-flight turn, so the next connection resumes whatever the last one reached. The
     # wait is bounded from the owner's last answer: an owner that keeps answering keeps the
-    # worker, and one that stays silent for ``OWNER_WAIT_S`` fails the worker honestly.
-    claim = _Claim(answered=time.monotonic())
+    # worker, and one that stays silent for ``OWNER_WAIT_S`` fails the worker honestly. The clock
+    # stops while the host sleeps, so a suspend is not charged as owner silence.
+    claim = _Claim(answered=sleep_clock.awake_seconds(), clock=sleep_clock.awake_seconds)
     failures = 0
     while True:
         seen = claim.answered
@@ -118,14 +121,14 @@ async def _await_receipt(client, params, board_db, claim):
         print(f'Session: {claim.session_id}', file=sys.stderr)
     else:
         receipt = await _receipt(client, claim)
-    claim.answered = time.monotonic()
+    claim.answered = claim.clock()
     while receipt['status'] not in {'terminal', 'unknown'}:
         # 1 s, not 0.2 s: every poll is an RPC the owner dispatches on its loop, and N workers
         # polling 5x/s is precisely the loop load that stalls fleet hosts (#145022 field data:
         # 21 profiles on one gateway, one tick spawned=6/crashed=6).
         await asyncio.sleep(1)
         receipt = await _receipt(client, claim)
-        claim.answered = time.monotonic()
+        claim.answered = claim.clock()
     return receipt
 
 

@@ -82,8 +82,11 @@ def _disconnect():
 
 @pytest.fixture
 def clock(monkeypatch):
+    from agent import sleep_clock
+
     clock = _Clock()
     monkeypatch.setattr(kanban_worker_client, "time", clock)
+    monkeypatch.setattr(sleep_clock, "awake_seconds", clock.monotonic)
 
     async def _sleep(seconds):
         clock.now += seconds
@@ -171,6 +174,29 @@ async def test_an_owner_that_cannot_be_trusted_fails_at_once(monkeypatch, _worke
 
     with pytest.raises(type(final)):
         await _run(owner, monkeypatch, _worker_env)
+    assert owner.dials == 2
+
+
+@pytest.mark.asyncio
+async def test_a_host_suspend_does_not_spend_the_owner_wait(monkeypatch, _worker_env, clock):
+    from agent import sleep_clock
+
+    awake = [0.0]
+    monkeypatch.setattr(sleep_clock, "awake_seconds", lambda: awake[0])
+
+    async def _sleep(seconds):
+        clock.now += seconds
+        awake[0] += seconds
+    monkeypatch.setattr(kanban_worker_client.asyncio, "sleep", _sleep)
+
+    def slept():
+        # The host slept 6.6 h: the monotonic clock counts the sleep, the awake clock does not.
+        clock.now += 23776
+        return _disconnect()
+
+    owner = _Owner(connects=[None, None], receipts=["pending", slept, "terminal"])
+
+    assert await _run(owner, monkeypatch, _worker_env) == 0
     assert owner.dials == 2
 
 
