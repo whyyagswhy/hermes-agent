@@ -1571,3 +1571,33 @@ class TestDefaultTaskId:
         assert kt._default_task_id("") == worker_env
         assert kt._default_task_id("   ") == worker_env
         assert kt._default_task_id(None) == worker_env
+
+
+def test_stale_pin_rejection_reports_run_state_not_prior_failure(monkeypatch, worker_env):
+    """#127630: a lifecycle refusal must describe the caller's own run state
+    and never quote last_failure_error from an earlier run."""
+    from hermes_cli import kanban_db as kb
+    from hermes_cli import kanban_db_connect as kbc
+    from tools import kanban_tools as kt
+
+    with kbc.connect_closing() as conn:
+        stale_run = kb.get_task(conn, worker_env).current_run_id
+        assert stale_run is not None
+        conn.execute("UPDATE tasks SET claim_expires = 1 WHERE id = ?", (worker_env,))
+        conn.commit()
+        assert kb.release_stale_claims(conn) == 1
+        kb.claim_task(conn, worker_env)
+        current_run = kb.get_task(conn, worker_env).current_run_id
+        assert current_run is not None and current_run != stale_run
+        conn.execute(
+            "UPDATE tasks SET last_failure_error = ? WHERE id = ?",
+            ("stale-pin-sentinel-127630", worker_env),
+        )
+        conn.commit()
+
+    monkeypatch.setenv("HERMES_KANBAN_RUN_ID", str(stale_run))
+    out = json.loads(kt._handle_complete({"summary": "late completion"}))
+    err = out.get("error", "")
+    assert "stale-pin-sentinel-127630" not in err, err
+    assert f"caller run={stale_run}" in err and f"current run={current_run}" in err, err
+    assert "status=running" in err, err
