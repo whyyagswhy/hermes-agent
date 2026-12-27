@@ -1647,6 +1647,24 @@ class TestExpandedOverflowPatterns:
         result = classify_api_error(e, provider="openrouter", model="m")
         assert result.reason == FailoverReason.context_overflow
 
+    def test_textual_context_length_exceeded_code_without_error_code_is_overflow(self):
+        # A custom OpenAI-compatible endpoint flattens OpenAI's error code into the message
+        # with no structured error.code; the 400 was classified format_error instead of overflow.
+        body = {"error": {
+            "message": "context_length_exceeded: prompt 82688 > context 81920",
+            "type": "server_error",
+        }}
+        e = MockAPIError(f"Error code: 400 - {body}", status_code=400, body=body)
+        result = classify_api_error(e, provider="custom", model="custom-model")
+        assert result.reason == FailoverReason.context_overflow
+        assert result.should_compress is True
+
+    def test_textual_context_window_exceeded_code_is_overflow(self):
+        e = Exception("context_window_exceeded: 82688 > 81920")
+        result = classify_api_error(e, provider="custom", model="custom-model")
+        assert result.reason == FailoverReason.context_overflow
+        assert result.should_compress is True
+
 
 class TestServerInjectedParameterRejection:
     """A 400 blaming a parameter the client never sent is a server-side flake.
