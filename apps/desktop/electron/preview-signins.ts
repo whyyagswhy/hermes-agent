@@ -23,6 +23,7 @@ import { previewPartitionForProfile } from './preview-guest-throttle'
 import { hiddenWindowsChildOptions, windowsShellCommand } from './windows-child-options'
 
 const EXPORT_TIMEOUT_MS = 90_000
+const EXPORT_KILL_GRACE_MS = 1_000
 const EXPORT_STDOUT_LIMIT = 32 * 1024 * 1024
 export const PREVIEW_SIGNINS_RECORD_FILE = 'preview-signins.json'
 
@@ -83,7 +84,8 @@ export function runSigninExport(
   backend: BackendCommand,
   cwd: string,
   home: string,
-  parentEnv: NodeJS.ProcessEnv
+  parentEnv: NodeJS.ProcessEnv,
+  timeoutMs: number = EXPORT_TIMEOUT_MS
 ): Promise<ExportVerdict> {
   return new Promise(resolve => {
     if (!backend.command) {
@@ -98,18 +100,49 @@ export function runSigninExport(
     let size = 0
     let stderr = ''
     let failure = ''
+    let settled = false
+    let timer: NodeJS.Timeout | undefined
+    let killTimer: NodeJS.Timeout | undefined
 
-    const timer = setTimeout(() => {
-      failure = 'timed out reading sign-ins from the real-profile browser'
+    const finish = (verdict: ExportVerdict) => {
+      if (settled) {
+        return
+      }
+
+      settled = true
+      clearTimeout(timer)
+      clearTimeout(killTimer)
+      resolve(verdict)
+    }
+
+    const terminate = () => {
+      if (killTimer) {
+        return
+      }
+
       child.kill()
-    }, EXPORT_TIMEOUT_MS)
+      killTimer = setTimeout(() => {
+        child.kill('SIGKILL')
+        child.stdout?.destroy()
+        child.stderr?.destroy()
+        finish({ status: 'error', error: failure })
+      }, EXPORT_KILL_GRACE_MS)
+    }
+
+    timer = setTimeout(() => {
+      failure = 'timed out reading sign-ins from the real-profile browser'
+      terminate()
+    }, timeoutMs)
 
     child.stdout?.on('data', (data: Buffer) => {
       size += data.length
 
       if (size > EXPORT_STDOUT_LIMIT) {
-        failure = 'sign-in export exceeded its size limit'
-        child.kill()
+        if (!failure) {
+          failure = 'sign-in export exceeded its size limit'
+        }
+
+        terminate()
 
         return
       }
@@ -120,14 +153,11 @@ export function runSigninExport(
       stderr = (stderr + data.toString()).slice(-2048)
     })
     child.on('error', () => {
-      clearTimeout(timer)
-      resolve({ status: 'error', error: 'could not run the Hermes sign-in export' })
+      finish({ status: 'error', error: 'could not run the Hermes sign-in export' })
     })
     child.on('close', code => {
-      clearTimeout(timer)
-
       if (failure) {
-        resolve({ status: 'error', error: failure })
+        finish({ status: 'error', error: failure })
 
         return
       }
@@ -135,7 +165,7 @@ export function runSigninExport(
       const verdict = parseExportVerdict(Buffer.concat(chunks).toString('utf8'))
       const lastStderr = stderr.trim().split(/\r?\n/).filter(Boolean).pop()
 
-      resolve(verdict ?? { status: 'error', error: lastStderr || `sign-in export exited ${code ?? 'abnormally'} without a result` })
+      finish(verdict ?? { status: 'error', error: lastStderr || `sign-in export exited ${code ?? 'abnormally'} without a result` })
     })
   })
 }

@@ -350,4 +350,26 @@ describe('runSigninExport', () => {
     expect(verdict).toEqual({ status: 'error', error: 'boom' })
     expect(parseExportVerdict('garbage')).toBeNull()
   })
+
+  it('a hung child that ignores SIGTERM is killed and the export settles with a timeout error', async () => {
+    const script = `
+      process.on('SIGTERM', () => {})
+      setTimeout(() => process.exit(0), 5000)
+      setInterval(() => {}, 1000)
+    `
+    const verdict = await Promise.race([
+      runSigninExport(
+        { command: process.execPath, args: ['-e', script] },
+        process.cwd(),
+        '/h',
+        { PATH: process.env.PATH ?? '' },
+        100
+      ),
+      new Promise<ExportVerdict>(resolve => {
+        setTimeout(() => resolve({ status: 'error', error: 'hung' }), 3000)
+      })
+    ])
+
+    expect(verdict).toEqual({ status: 'error', error: 'timed out reading sign-ins from the real-profile browser' })
+  })
 })
