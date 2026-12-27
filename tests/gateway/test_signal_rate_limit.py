@@ -123,3 +123,51 @@ class TestFifoAcquire:
         # A had a full bucket (no wait). B waited a full refill.
         assert results[0][1] == 0.0
         assert results[1][1] == pytest.approx(s.capacity / s.refill_rate)
+
+
+class TestSchedulerSingleton:
+
+    def test_concurrent_first_access_builds_one_scheduler(self, monkeypatch):
+        """Regression for #24744: racing first touches must converge on one scheduler."""
+        import threading
+        import time
+
+        from plugins.platforms.signal import signal_rate_limit
+
+        built: list = []
+        guard = threading.Lock()
+
+        class _SlowScheduler:
+            capacity = 50
+            refill_rate = 0.25
+
+            def __init__(self):
+                # Hold the check-then-act window open so a racing caller observes the
+                # unassigned singleton while the winner is still constructing.
+                time.sleep(0.1)  # health: allow HX013 -- holding the check-then-act window open is the behaviour under test
+                with guard:
+                    built.append(self)
+
+        monkeypatch.setattr(signal_rate_limit, "SignalAttachmentScheduler", _SlowScheduler)
+        workers = 16
+        start = threading.Barrier(workers)
+        seen: list = []
+        errors: list = []
+
+        def touch():
+            try:
+                start.wait(timeout=10)
+                seen.append(signal_rate_limit.get_scheduler())
+            except Exception as exc:
+                errors.append(exc)
+
+        threads = [threading.Thread(target=touch) for _ in range(workers)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=15)
+
+        assert not errors, errors
+        assert len(seen) == workers
+        assert len(built) == 1, f"built {len(built)} schedulers"
+        assert len({id(scheduler) for scheduler in seen}) == 1
