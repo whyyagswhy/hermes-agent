@@ -111,6 +111,22 @@ class TestResolve:
         assert resolve_update_channel(config, a) == CHANNEL_STABLE
         assert resolve_update_channel(config, b) == CHANNEL_MAIN
 
+    def test_external_steward_install_defaults_to_stable_releases(self, tmp_path):
+        """A package-managed install with no git checkout (Nix) compares releases, not main."""
+        (tmp_path / "install-stamp.json").write_text(json.dumps({
+            "schemaVersion": 2, "source": "nix", "distribution": "nix",
+            "updateMechanism": "external", "payload": "bootstrap", "tag": None,
+        }), encoding="utf-8")
+        assert default_channel(tmp_path) == CHANNEL_STABLE
+        assert resolve_update_channel({}, tmp_path) == CHANNEL_STABLE
+        docker = tmp_path / "docker"
+        docker.mkdir()
+        (docker / "install-stamp.json").write_text(json.dumps({
+            "schemaVersion": 2, "source": "ci", "distribution": "docker",
+            "updateMechanism": "external", "payload": "bootstrap", "tag": None,
+        }), encoding="utf-8")
+        assert default_channel(docker) == CHANNEL_MAIN
+
     @pytest.mark.parametrize('mechanism,tag,payload,record,expected', [
         ('self', None, None, None, 'main'),
         ('self', 'v1.2.3-canary.20260818', None, None, 'main'),

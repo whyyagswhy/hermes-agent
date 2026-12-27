@@ -377,7 +377,10 @@ def default_channel(project_root: Optional[Path] = None) -> str:
     """The channel an unconfigured install tracks.
 
     A source checkout of the official repository follows the latest published
-    stable release. Forks, mirrors and checkout-less trees keep following main.
+    stable release. An ``external`` steward install (Nix, Homebrew, distro
+    packages) ships releases rather than main commits, so it follows stable
+    too; Docker images keep following main. Forks, mirrors and other
+    checkout-less trees keep following main.
     ``electron-updater`` and ``app-installer`` bundles report their artifact
     channel: a canary artifact tracks canary, every other bundle
     tracks stable. The stamp's ``tag`` is the authority, the same fact
@@ -391,7 +394,8 @@ def default_channel(project_root: Optional[Path] = None) -> str:
     root = Path(project_root) if project_root is not None else install_root()
     stamp = _read_stamp(root)
     if not _package_channel(stamp):
-        return CHANNEL_STABLE if _tracks_official_origin(root) else CHANNEL_MAIN
+        external_package = stamp.get("updateMechanism") == "external" and stamp.get("distribution") != "docker"
+        return CHANNEL_STABLE if external_package or _tracks_official_origin(root) else CHANNEL_MAIN
     if stamp.get("source") == "channel-build":
         request = stamp.get("channelBuild")
         if not isinstance(request, dict):

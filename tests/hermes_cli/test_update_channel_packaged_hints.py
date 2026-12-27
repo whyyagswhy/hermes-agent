@@ -425,7 +425,7 @@ class TestPackagedChannelRefusalHints:
         [
             (
                 {"schemaVersion": 2, "payload": [], "updateMechanism": "external"},
-                "main",
+                "stable",
                 "channels don't apply here; updates are owned by an external steward",
             ),
             (
