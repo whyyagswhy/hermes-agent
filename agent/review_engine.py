@@ -174,8 +174,9 @@ def start_review(parent_agent, messages: list[dict[str, Any]], user_prompt: str 
     credentials_cfg = _load_review_credentials_cfg()
 
     from agent.subagents.spawn import delegate_task
-    raw = delegate_task(goal=goal, context=context, background=True, parent_agent=parent_agent, credentials_cfg=credentials_cfg,
-                        images=list(images) if images else None)
+    raw = delegate_task(tasks=[{"goal": goal, "context": context}], background=True, parent_agent=parent_agent,
+                        credentials_cfg=credentials_cfg, images=list(images) if images else None,
+                        validate_goals=False)
     try:
         result = json.loads(raw)
     except Exception:

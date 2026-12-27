@@ -65,7 +65,7 @@ def _validate_batch_tasks(task_list: list[dict[str, Any]]) -> Optional[str]:
     return None
 
 def _normalize_task_list(
-    goal, context, tasks, output_schema, top_role: str, max_children: int
+    goal, context, tasks, output_schema, top_role: str, max_children: int, validate_goals: bool = True
 ) -> tuple[Optional[list[dict[str, Any]]], Optional[str]]:
     """``(task_list, None)`` from ``tasks=[...]`` or the legacy single ``goal``, else ``(None, error)``."""
     recovered_tasks, tasks_error = _recover_tasks_from_json_string(tasks)
@@ -101,7 +101,7 @@ def _normalize_task_list(
         if not task.get("goal", "").strip():
             return None, f"Task {i} is missing a 'goal'."
     # The single-goal form is exempt from the batch gate (short goals are valid there).
-    batch_error = _validate_batch_tasks(task_list) if isinstance(tasks, list) else None
+    batch_error = _validate_batch_tasks(task_list) if isinstance(tasks, list) and validate_goals else None
     return (None, batch_error) if batch_error else (task_list, None)
 
 def _coerce_task_schemas(

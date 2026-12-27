@@ -690,13 +690,15 @@ def delegate_task(
     output_schema: Optional[dict[str, Any]] = None, images: Optional[list[str]] = None, action: Optional[str] = None,
     subagent_id: Optional[str] = None, message: Optional[str] = None, parent_agent=None,
     credentials_cfg: Optional[dict[str, Any]] = None, request_id: Optional[str] = None,
+    validate_goals: bool = True,
 ) -> str:
     """Spawn child agents (single ``goal`` or ``tasks=[...]`` batch) or control running ones. ``action``
     list/steer/stop run synchronously and bypass the pause gate, depth limit and async dispatch. ``role`` is legacy
     (per-task beats top-level; capability is depth-derived). Returns JSON with one results entry per task, or a
     dispatch handle when running in the background. ``request_id`` is the caller's id for this call (the model's
     tool_call_id): a resend of the same request returns the original receipt instead of spawning again
-    (``dispatch_receipts``)."""
+    (``dispatch_receipts``). ``validate_goals=False`` skips the batch template/placeholder gate for trusted
+    internal callers whose goal the engine wrote."""
     if parent_agent is None:
         return tool_error("delegate_task requires a parent agent context.")
     from tools.context import host_feature_refusal
@@ -720,14 +722,15 @@ def delegate_task(
         )
 
     payload = {"goal": goal, "context": context, "tasks": tasks, "role": role, "output_schema": output_schema,
-               "images": images, "background": background, "credentials_cfg": credentials_cfg}
+               "images": images, "background": background, "credentials_cfg": credentials_cfg,
+               "validate_goals": validate_goals}
     return admit(parent_agent, request_id, payload, lambda admission: _spawn(
         goal, context, tasks, max_iterations, role, background, output_schema, images, parent_agent,
-        credentials_cfg, admission))
+        credentials_cfg, admission, validate_goals))
 
 
 def _spawn(goal, context, tasks, max_iterations, role, background, output_schema, images, parent_agent,
-           credentials_cfg, admission) -> str:
+           credentials_cfg, admission, validate_goals=True) -> str:
     """The spawn path of :func:`delegate_task`, run at most once per caller request (``admission`` is its held
     claim, or None without a request id)."""
     top_role = _normalize_role(role)
@@ -756,7 +759,8 @@ def _spawn(goal, context, tasks, max_iterations, role, background, output_schema
             max_iterations, default_max_iter,
         )
     max_children = delegate_tool_config._get_max_concurrent_children(cfg)
-    task_list, err = _normalize_task_list(goal, context, tasks, output_schema, top_role, max_children)
+    task_list, err = _normalize_task_list(goal, context, tasks, output_schema, top_role, max_children,
+                                          validate_goals=validate_goals)
     if task_list is None or err:
         return tool_error(err or "No tasks to delegate.")
     task_schemas, err = _coerce_task_schemas(task_list, output_schema)

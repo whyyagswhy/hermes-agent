@@ -244,6 +244,46 @@ def test_start_review_dispatches_background_and_completes(monkeypatch):
     assert evt is not None and evt["type"] == "async_delegation"
     assert evt["results"][0]["summary"] == "REVIEW: looks good"
 
+def test_review_completion_notice_does_not_echo_conversation_excerpt(monkeypatch):
+    import agent.subagents.spawn as dt
+    from agent.completion_notices.rendering import format_process_notification
+
+    fake_child = MagicMock()
+    fake_child._delegate_role = "leaf"
+    creds = {
+        "model": "m", "provider": None, "base_url": None, "api_key": None,
+        "api_mode": None, "command": None, "args": None,
+    }
+    monkeypatch.setattr(dt, "_build_child_agent", lambda **kw: fake_child)
+    monkeypatch.setattr(dt, "_run_single_child", lambda *a, **k: {
+        "task_index": 0, "status": "completed", "summary": "REVIEW: concise findings",
+        "api_calls": 1, "duration_seconds": 0.1, "model": "m", "exit_reason": "completed",
+    })
+    monkeypatch.setattr("agent.subagents.routes._resolve_delegation_credentials", lambda *a, **k: creds)
+    monkeypatch.setattr(re_mod, "_load_review_credentials_cfg", lambda: None)
+
+    msgs = [
+        {"role": "user", "content": "EXCERPT_SENTINEL look at the recent work"},
+        {"role": "assistant", "content": "EXCERPT_SENTINEL PR #12 is ready"},
+    ]
+    result = start_review(_fake_parent(), msgs, "focus on <App Router> migration")
+    assert result["status"] == "dispatched"
+
+    deadline = time.monotonic() + 5.0
+    evt = None
+    while time.monotonic() < deadline:
+        try:
+            evt = process_registry.completion_queue.get(timeout=0.2)
+            break
+        except Exception:
+            continue
+    assert evt is not None and evt["type"] == "async_delegation"
+    notice = format_process_notification(evt)
+    assert notice is not None
+    assert "REVIEW: concise findings" in notice
+    assert "EXCERPT_SENTINEL" not in notice
+    assert "Context you provided:" not in notice
+
 def test_start_review_rejects_empty_conversation():
     with pytest.raises(ValueError, match="empty"):
         start_review(_fake_parent(), [], "")
