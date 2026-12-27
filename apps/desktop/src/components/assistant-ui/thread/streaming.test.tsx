@@ -498,6 +498,71 @@ describe('assistant-ui streaming renderer', () => {
     }
   })
 
+  it('leaves a marker on a completed reasoning-only turn when reasoning is hidden', () => {
+    setShowReasoningFromConfig(false)
+
+    const { container } = render(<ReasoningHarness />)
+
+    // The disclosure and the hidden text stay gone, but the turn must not
+    // vanish: a completed turn with zero visible parts keeps a marker.
+    expect(container.querySelector('[data-slot="aui_thinking-disclosure"]')).toBeNull()
+    expect(container.querySelector('[data-slot="aui_reasoning-text"]')).toBeNull()
+    expect(container.querySelector('[data-slot="aui_reasoning-only-marker"]')).not.toBeNull()
+  })
+
+  it('draws one reasoning-only marker when blank text splits the reasoning', () => {
+    setShowReasoningFromConfig(false)
+
+    const { container } = render(
+      <MessageHarness
+        message={
+          {
+            ...assistantReasoningMessage('Hidden thought.'),
+            content: [
+              { type: 'reasoning', text: 'First hidden thought.' },
+              { type: 'text', text: '   ' },
+              { type: 'reasoning', text: 'Second hidden thought.' }
+            ],
+            id: 'assistant-split-reasoning-1'
+          } as ThreadMessage
+        }
+      />
+    )
+
+    expect(container.querySelectorAll('[data-slot="aui_reasoning-only-marker"]')).toHaveLength(1)
+  })
+
+  it('leaves no reasoning-only marker while the turn is still running', () => {
+    setShowReasoningFromConfig(false)
+
+    const { container } = render(<RunningReasoningHarness />)
+
+    expect(container.querySelector('[data-slot="aui_reasoning-only-marker"]')).toBeNull()
+  })
+
+  it('leaves no reasoning-only marker when the turn keeps other visible parts', () => {
+    setShowReasoningFromConfig(false)
+
+    const { container } = render(
+      <MessageHarness
+        message={
+          {
+            ...assistantReasoningMessage('Hidden thought.'),
+            content: [
+              { type: 'reasoning', text: 'Hidden thought.' },
+              { type: 'text', text: 'Visible answer.' }
+            ],
+            id: 'assistant-mixed-1'
+          } as ThreadMessage
+        }
+      />
+    )
+
+    expect(container.querySelector('[data-slot="aui_reasoning-only-marker"]')).toBeNull()
+    expect(container.querySelector('[data-slot="aui_thinking-disclosure"]')).toBeNull()
+    expect(container.textContent).toContain('Visible answer.')
+  })
+
   it('renders assistant text incrementally before completion', async () => {
     let controls: StreamingControls | undefined
 

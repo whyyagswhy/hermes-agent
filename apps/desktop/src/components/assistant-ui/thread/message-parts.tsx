@@ -425,6 +425,25 @@ const ThinkingSnippet: FC<{ live: boolean; snippet: string }> = ({ live, snippet
   </span>
 )
 
+// Static stand-in for a completed turn whose only content is hidden
+// reasoning (#127746): without it the bubble renders zero parts when
+// reasoning display is off, live and after rehydrate.
+const ReasoningOnlyMarker: FC = () => {
+  const { t } = useI18n()
+
+  return (
+    <div
+      className="text-[length:var(--conversation-tool-font-size)] text-(--ui-text-tertiary)"
+      data-conversation-scaffold=""
+      data-slot="aui_reasoning-only-marker"
+    >
+      <ScaffoldRow>
+        <span className={SCAFFOLD_LABEL_CLASS}>{t.assistant.thread.thought}</span>
+      </ScaffoldRow>
+    </div>
+  )
+}
+
 // Self-gate "Thinking…" on this message's own reasoning parts. Reading
 // `thread.isRunning` directly would flicker shimmer/timer on every old
 // assistant whenever the external-store runtime clears+reimports its
@@ -485,8 +504,27 @@ const ReasoningAccordionGroup: FC<{ children?: ReactNode; endIndex: number; star
   // A run of work that opens with this thought draws its "Worked for" line here.
   const line = workLineAt(fold, messageId, startIndex, endIndex)
 
-  if (!hasContent || !showReasoning || partFolded(fold, messageId, startIndex)) {
+  const messageComplete = useAuiState(s => s.message.status?.type === 'complete')
+
+  // Settled with nothing visible outside this group: only reasoning parts and
+  // blank text. Tool rows and any answer text remain the turn's visible content,
+  // and only the group holding the first reasoning part draws the marker.
+  const hiddenReasoningOnly = useAuiState(s =>
+    s.message.parts.every(
+      (part, index) =>
+        (part?.type === 'reasoning' && index >= startIndex) ||
+        (part?.type === 'text' &&
+          typeof (part as { text?: unknown }).text === 'string' &&
+          !(part as { text: string }).text.trim())
+    )
+  )
+
+  if (!hasContent || partFolded(fold, messageId, startIndex)) {
     return line
+  }
+
+  if (!showReasoning) {
+    return line ?? (messageComplete && hiddenReasoningOnly ? <ReasoningOnlyMarker /> : null)
   }
 
   return (
