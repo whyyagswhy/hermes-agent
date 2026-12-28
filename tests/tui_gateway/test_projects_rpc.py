@@ -918,6 +918,35 @@ def test_projects_tree_leaves_messaging_sessions_to_their_own_section(monkeypatc
     assert [s["id"] for s in home["previewSessions"]] == ["local-chat"]
 
 
+def test_project_tree_rows_carry_backend_unread_state(monkeypatch, tmp_path):
+    """Project-view rows feed the chat context menu, whose label flips on ``unread``."""
+    from persistence_assembly import open_persistence, profile_scope
+    from tests.fixtures.storage_seed import seed_messages, seed_session
+
+    launch_home = _profile_dir(tmp_path, "launch")
+    _bind_profiles(monkeypatch, tmp_path, {"default": launch_home})
+    with open_persistence(profile_scope(home=launch_home)) as db:
+        seed_session(db, "unread-chat", "desktop")
+        seed_messages(db, "unread-chat", {"role": "user", "content": "hello"})
+        db.sessions.set_read("unread-chat", False)
+
+    with _serving_launch_profile(launch_home):
+        tree = _call("projects.tree")
+
+    home = next(p for p in tree["projects"] if p.get("isNoProject"))
+    row = next(s for s in home["previewSessions"] if s["id"] == "unread-chat")
+    assert row["unread"] is True
+
+    with open_persistence(profile_scope(home=launch_home)) as db:
+        db.sessions.set_read("unread-chat", True)
+    with _serving_launch_profile(launch_home):
+        tree = _call("projects.tree")
+
+    home = next(p for p in tree["projects"] if p.get("isNoProject"))
+    row = next(s for s in home["previewSessions"] if s["id"] == "unread-chat")
+    assert row["unread"] is False
+
+
 def test_project_tree_rows_name_every_lineage_segment():
     """A row names its segments in ``_lineage_ids`` whether or not it has a compression root: a compression tip
     carries its chain, a local conversation reset once carries both segments with no root, a plain row None."""
