@@ -260,7 +260,7 @@ class TestLifecycle:
         s = make_session(client, resume_thread_id="stored-1", developer_instructions="SOUL")
         assert s.ensure_started() == s.ensure_started() == "stored-1"
         assert [m for m, _ in client.requests] == ["thread/resume"]
-        assert client.requests[0][1] == {"threadId": "stored-1", "cwd": "/tmp", "personality": "none", "developerInstructions": "SOUL"}
+        assert client.requests[0][1] == {"threadId": "stored-1", "excludeTurns": True, "cwd": "/tmp", "personality": "none", "developerInstructions": "SOUL"}
 
         def refuse(method, params):
             if method == "thread/resume":
@@ -274,6 +274,17 @@ class TestLifecycle:
         assert exc_info.value.thread_id == "gone-1"
         assert s.ensure_started() == "fresh-2"
         assert [m for m, _ in client.requests] == ["thread/resume", "thread/start"]
+
+    def test_resume_asks_codex_for_no_turn_history(self):
+        """A long thread's stored turns can push the resume reply past the 15s bound; the resume only needs
+        the thread id, so it asks codex to omit the turns."""
+        client = FakeClient()
+        client._request_handler = lambda method, params: (
+            {"thread": {"id": params["threadId"]}} if method == "thread/resume" else {"thread": {"id": "fresh-1"}})
+        s = make_session(client, resume_thread_id="stored-1")
+        assert s.ensure_started() == "stored-1"
+        (_, params), = [(m, p) for (m, p) in client.requests if m == "thread/resume"]
+        assert params["excludeTurns"] is True
 
     def test_close_idempotent(self):
         client = FakeClient()

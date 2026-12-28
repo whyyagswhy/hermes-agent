@@ -175,7 +175,7 @@ REQUEST_PARAMS: dict[str, Spec] = {
     "thread/start": obj(optional={**_THREAD_SETTINGS, "ephemeral": nullable(BOOL), "serviceName": nullable(STR),
                                   "sessionStartSource": nullable(enum("startup", "clear")),
                                   "threadSource": nullable(STR)}),
-    "thread/resume": obj({"threadId": STR}, _THREAD_SETTINGS),
+    "thread/resume": obj({"threadId": STR}, {"excludeTurns": BOOL, **_THREAD_SETTINGS}),
     "turn/start": obj({"threadId": STR, "input": array(USER_INPUT)}, {
         "approvalPolicy": _ASK_FOR_APPROVAL, "approvalsReviewer": _THREAD_SETTINGS["approvalsReviewer"],
         "clientUserMessageId": nullable(STR), "cwd": nullable(STR), "effort": nullable(STR), "model": nullable(STR),
