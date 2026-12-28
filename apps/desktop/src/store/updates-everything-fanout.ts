@@ -72,8 +72,8 @@ async function fanOutOne(
       resolveTranslations(locale).settings.connections
     )
 
-    for (const machine of unchecked) {
-      notify({ title: machine.label, message: copy.updateAllUnknown })
+    for (const { connection, reason } of unchecked) {
+      notify({ title: connection.label, message: reason ?? copy.updateAllUnknown })
     }
 
     for (const machine of blocked) {

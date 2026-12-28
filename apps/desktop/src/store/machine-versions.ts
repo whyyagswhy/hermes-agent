@@ -43,6 +43,9 @@ export type MachineVersion =
        *  cannot drain): its update still shows, but Update all leaves it out and only the window's
        *  own machine, which updates through its own gateway, offers Update. */
       blocker?: DesktopMachineUpdateBlocker
+      /** What its backend said when it answered that the app cannot update it (a Docker image, a
+       *  managed install): why a bulk update leaves it as is, in place of "couldn’t check". */
+      reason?: string
       /** This device's answer came from the app's own updater, so its update is the app's. */
       viaApp?: true
     }
@@ -65,12 +68,14 @@ const cleanVersion = (value: null | string | undefined): null | string =>
 export function machineVersionFrom(status: DesktopUpdateStatus, cloud: boolean): KnownMachineVersion {
   const waiting = (status.behind ?? 0) > 0 || Boolean(status.updateAvailable)
   const behind = status.supported !== false && !status.error && !status.rollback && !status.held && waiting
+  const reason = status.supported === false ? status.message?.trim() : undefined
 
   return {
     behind,
     checked: status.supported !== false && !status.error,
     cloud,
     current: cleanVersion(status.currentVersion),
+    reason: reason || undefined,
     state: 'known',
     target: behind ? cleanVersion(status.latestTag ?? status.sourceVersion) : null,
     updatable: !cloud && status.supported !== false
@@ -449,12 +454,18 @@ export function updateAllPlan(
   }
 }
 
+export interface UncheckedMachine {
+  connection: DesktopRegistryConnection
+  /** The backend's explanation when it answered that the app cannot update this machine. */
+  reason?: string
+}
+
 /** The machines a bulk update could not check, and so leaves as they are (never a Hermes Cloud
  *  one: Cloud updates it). An empty run with any of these is not "everything is up to date". */
-export function uncheckedMachines(plan: UpdateAllPlan): DesktopRegistryConnection[] {
+export function uncheckedMachines(plan: UpdateAllPlan): UncheckedMachine[] {
   return plan.rows.flatMap(({ connection, version }) =>
     !isCloudMachineRow(connection) && (version?.state !== 'known' || (!version.checked && !version.cloud))
-      ? [connection]
+      ? [{ connection, reason: version?.state === 'known' ? version.reason : undefined }]
       : []
   )
 }

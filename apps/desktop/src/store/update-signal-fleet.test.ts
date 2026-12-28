@@ -84,4 +84,13 @@ describe('a machine whose update check could not run', () => {
     expect(line).not.toContain(copy.upToDate)
     expect(line).toContain(copy.updateAllUnknown)
   })
+
+  it('says why when the backend answered that the app cannot update it', () => {
+    const copy = machineVersionCopy('en')
+    const reason = 'Pull a newer Docker image to update this machine.'
+    const line = machineUpdatePlanLine({ ...current, checked: false, reason, updatable: false }, copy)
+
+    expect(line).toBe(reason)
+    expect(line).not.toContain(copy.updateAllUnknown)
+  })
 })

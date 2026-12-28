@@ -85,6 +85,25 @@ describe('each machine reports its own version', () => {
     })
   })
 
+  it('keeps the backend’s explanation when the machine cannot self-update, so a Docker row is not “couldn’t check”', () => {
+    const reason = '✗ `hermes update` doesn’t apply inside the Docker container.'
+    const docker = machineVersionFrom(
+      mapBackendCheck(
+        check({
+          behind: null,
+          can_apply: false,
+          current_version: '1.0.2',
+          install_method: 'docker',
+          message: reason
+        })
+      ),
+      false
+    )
+
+    expect(docker).toMatchObject({ checked: false, current: '1.0.2', reason, updatable: false })
+    expect(machineVersionFrom(mapBackendCheck(check({ behind: null })), false).reason).toBeUndefined()
+  })
+
   it('a Hermes Cloud machine shows its version but is never updatable from the app', () => {
     expect(machineVersionFrom(mapBackendCheck(BEHIND), true)).toMatchObject({
       cloud: true,

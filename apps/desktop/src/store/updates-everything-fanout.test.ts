@@ -37,6 +37,15 @@ vi.mock('@/api/system', () => ({
       ? new Promise(() => undefined)
       : owner.connectionId === 'dark'
       ? Promise.reject(new Error('ECONNREFUSED'))
+      : owner.connectionId === 'docker'
+      ? Promise.resolve({
+          behind: null,
+          can_apply: false,
+          current_version: '1.0.2',
+          install_method: 'docker',
+          message: 'Pull a newer Docker image to update this machine.',
+          update_available: false
+        })
       : Promise.resolve({
           behind: ['behind', 'mini'].includes(owner.connectionId) ? 2 : 0,
           can_apply: true,
@@ -99,6 +108,24 @@ it('update everything updates only the machines that are behind: up to date skip
   expect(options.onlyTargets?.map(target => target.id)).toEqual(['behind'])
   expect(notifySpy).toHaveBeenCalledWith(
     expect.objectContaining({ message: 'Couldn’t check, so it is left as is', title: 'dark' })
+  )
+}, 15_000)
+
+it('says why a Docker machine cannot be updated instead of calling it unchecked', async () => {
+  const updateAll = vi.fn().mockResolvedValue({ ok: true, results: [] })
+
+  desktopWith(updateAll, ['local', 'docker'])
+  await applyEverythingUpdate()
+
+  expect(updateAll).not.toHaveBeenCalled()
+  expect(notifySpy).toHaveBeenCalledWith(
+    expect.objectContaining({
+      message: 'Pull a newer Docker image to update this machine.',
+      title: 'docker'
+    })
+  )
+  expect(notifySpy).not.toHaveBeenCalledWith(
+    expect.objectContaining({ message: 'Couldn’t check, so it is left as is', title: 'docker' })
   )
 }, 15_000)
 

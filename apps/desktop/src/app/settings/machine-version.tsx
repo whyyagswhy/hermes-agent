@@ -76,7 +76,10 @@ export function machineUpdatePlanLine(version: MachineVersion | undefined, copy:
   }
 
   if (!version.checked) {
-    return version.current ? `${copy.version(version.current)} · ${copy.updateAllUnknown}` : copy.updateAllUnknown
+    return (
+      version.reason ??
+      (version.current ? `${copy.version(version.current)} · ${copy.updateAllUnknown}` : copy.updateAllUnknown)
+    )
   }
 
   if (!version.behind) {
@@ -102,8 +105,8 @@ export function notifyNothingToUpdate(plan: UpdateAllPlan, copy: MachinePlanCopy
     notify({ title, message: copy.updateAllNothing })
   }
 
-  for (const connection of unchecked) {
-    notify({ title: connection.label, message: copy.updateAllUnknown })
+  for (const { connection, reason } of unchecked) {
+    notify({ title: connection.label, message: reason ?? copy.updateAllUnknown })
   }
 
   for (const machine of blocked) {
