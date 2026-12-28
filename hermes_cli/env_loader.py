@@ -339,11 +339,11 @@ def _hydrate_profile_secret_sources(home: Path, home_key: str):
     if loaded is not None:
         return loaded
 
-    # A retry must not keep serving a partial result after the source is removed, disabled, or can no
-    # longer be evaluated. Publish only the snapshot established by this attempt.
+    # Keep serving the last good snapshot while a re-pull runs: a failed attempt restores it rather
+    # than replacing it with nothing (#177399). Removal or disable clears it below.
     with _SECRET_SOURCE_RECORD_LOCK:
-        _SECRET_SOURCE_VALUES_BY_HOME.pop(home_key, None)
-        _SECRET_SOURCE_RESTORE_BY_HOME.pop(home_key, None)
+        previous = (dict(_SECRET_SOURCE_VALUES_BY_HOME.get(home_key, {})),
+                    dict(_SECRET_SOURCE_RESTORE_BY_HOME.get(home_key, {})))
         generation = _generation(home_key)
 
     try:
@@ -353,9 +353,11 @@ def _hydrate_profile_secret_sources(home: Path, home_key: str):
     if not cfg:  # removed: its earlier values are no longer applied, so stop masking them
         from agent.redact_secret_sources import publish_secret_source_values
 
+        _drop_secret_source_snapshot(home_key)
         publish_secret_source_values(home, {})
         return {}
     if _home_runs_elsewhere(home):  # that backend's sources: none is resolved on this host
+        _drop_secret_source_snapshot(home_key)
         return {}
 
     try:
@@ -384,15 +386,18 @@ def _hydrate_profile_secret_sources(home: Path, home_key: str):
     # first call may import a module, and nothing that can wait on a home lock runs under the shared one.
     backend = get_config_backend()
     with _SECRET_SOURCE_CACHE_LOCK:
-        return _record_hydrated_sources(home, home_key, report, local_env, env_before, backend, generation)
+        return _record_hydrated_sources(home, home_key, report, local_env, env_before, backend, generation,
+                                         previous)
 
 
 def _record_hydrated_sources(home: Path, home_key: str, report, local_env: dict, env_before: dict,
-                             backend, generation: tuple[int, int]):
+                             backend, generation: tuple[int, int],
+                             previous: tuple[dict[str, str], dict[str, str]] | None = None):
     """Record one finished hydration of *home* (see :func:`_hydrate_profile_secret_sources`)."""
     if not report.sources:  # every source disabled: nothing is applied any more, so stop masking it
         from agent.redact_secret_sources import publish_secret_source_values
 
+        _drop_secret_source_snapshot(home_key)
         publish_secret_source_values(home, {})
         return {}
     # D32, as on the process-global path: a source must never supply the config backend's own
@@ -418,17 +423,27 @@ def _record_hydrated_sources(home: Path, home_key: str, report, local_env: dict,
     # Routed profiles have no runtime reset path. Keep a failed source retryable so correcting its
     # profile-local bootstrap credentials takes effect on the next turn; successful sources from a
     # mixed report are still snapshotted and can be used while the failed source recovers.
+    restore = _applied_over_dotenv(report, values)
+    all_ok = all(src.result.ok for src in report.sources)
+    if previous and previous[0] and not any(src.result.ok for src in report.sources):
+        values, restore, all_ok = dict(previous[0]), dict(previous[1]), False
     with _SECRET_SOURCE_RECORD_LOCK:
         if _generation(home_key) != generation:
             return _STALE
         _SECRET_SOURCE_VALUES_BY_HOME[home_key] = values
-        _SECRET_SOURCE_RESTORE_BY_HOME[home_key] = _applied_over_dotenv(report, values)
-        if all(src.result.ok for src in report.sources):
+        _SECRET_SOURCE_RESTORE_BY_HOME[home_key] = restore
+        if all_ok:
             _APPLIED_HOMES.add(home_key)
     from agent.redact_secret_sources import publish_secret_source_values
 
     publish_secret_source_values(home, values)
     return dict(values)
+
+
+def _drop_secret_source_snapshot(home_key: str) -> None:
+    with _SECRET_SOURCE_RECORD_LOCK:
+        _SECRET_SOURCE_VALUES_BY_HOME.pop(home_key, None)
+        _SECRET_SOURCE_RESTORE_BY_HOME.pop(home_key, None)
 
 
 def reset_secret_source_cache(hermes_home: str | os.PathLike | None = None) -> None:
@@ -437,7 +452,8 @@ def reset_secret_source_cache(hermes_home: str | os.PathLike | None = None) -> N
     ``hermes_home`` limits the reset to ONE home: a multiplex gateway keeps every profile's snapshot in
     this process, and a per-fire cron re-pull or a plugin-discovery refresh for one home must not wipe
     a sibling's hydrated snapshot — the sibling's next scope build would run empty until it re-hydrated
-    (#102041)."""
+    (#102041). The home's current values stay too: a re-pull that fails keeps serving the last snapshot
+    instead of replacing it with nothing until a pull succeeds or the source is removed (#177399)."""
     if hermes_home is None:
         _SECRET_SOURCES.clear()
         _SOURCE_SUPPLIED_NAMES.clear()
@@ -454,8 +470,6 @@ def reset_secret_source_cache(hermes_home: str | os.PathLike | None = None) -> N
     with _SECRET_SOURCE_RECORD_LOCK:
         _HOME_GENERATIONS[home_key] = _HOME_GENERATIONS.get(home_key, 0) + 1
         _APPLIED_HOMES.discard(home_key)
-        _SECRET_SOURCE_VALUES_BY_HOME.pop(home_key, None)
-        _SECRET_SOURCE_RESTORE_BY_HOME.pop(home_key, None)
 
 
 on_retire(reset_secret_source_cache)
@@ -1409,6 +1423,7 @@ def _apply_external_secret_sources(home_path: Path) -> None:
     # review). A config READ failure above keeps them — fail-open, same as the fetch-failure path below.
     if not cfg:
         _revoke_secret_source_writes(home_path, keep=lambda _name, _source: False)
+        _drop_secret_source_snapshot(home_key)
         _publish_live_source_values(home_key, home_path, {})
         return
 
@@ -1418,6 +1433,7 @@ def _apply_external_secret_sources(home_path: Path) -> None:
     any_enabled = any(isinstance(v, dict) and v.get("enabled") is True for v in cfg.values())
     if not any_enabled:
         _revoke_secret_source_writes(home_path, keep=lambda _name, _source: False)
+        _drop_secret_source_snapshot(home_key)
         _publish_live_source_values(home_key, home_path, {})
         return
 
@@ -1454,6 +1470,7 @@ def _apply_external_secret_sources(home_path: Path) -> None:
         return
 
     if not report.sources:  # no source enabled: keep retrying cheaply so flipping one on takes effect
+        _drop_secret_source_snapshot(home_key)
         _publish_live_source_values(home_key, home_path, {})
         return
     _refuse_protected_env_from_sources(report, backend_before, environ_before, env=staged)
@@ -1485,8 +1502,7 @@ def _apply_external_secret_sources(home_path: Path) -> None:
             _release_bridge_claim(name)  # a value a source supplies is the operator's, even one it skipped
     _record_secret_source_writes(home_key, report, supplied, environ_before, staged, launch_env_captured)
     with _SECRET_SOURCE_RECORD_LOCK:
-        if values:
-            _SECRET_SOURCE_VALUES_BY_HOME[home_key] = values
+        _SECRET_SOURCE_VALUES_BY_HOME[home_key] = values
         _SECRET_SOURCE_RESTORE_BY_HOME[home_key] = _applied_over_dotenv(report, values)
     _publish_live_source_values(home_key, home_path, values, report.sources)
 

@@ -182,3 +182,34 @@ def test_a_reset_during_a_pull_discards_that_pull_and_re_pulls(tmp_path, monkeyp
     assert hermes_home_key(home) in env_loader._APPLIED_HOMES
     assert env_loader.get_secret_source_values(home) == {"W2_KEY": "after"}
     assert env_loader.hydrate_profile_secret_sources(home) == {"W2_KEY": "after"}
+
+
+def test_failed_repull_keeps_the_last_good_snapshot(tmp_path, monkeypatch):
+    """A failed re-pull keeps serving the last good snapshot, and stays retryable (#177399)."""
+    from types import SimpleNamespace
+
+    from agent.secret_sources import registry
+
+    home = tmp_path / "a"
+    home.mkdir()
+    (home / "config.yaml").write_text("secrets:\n  command:\n    enabled: true\n    command: \"true\"\n")
+    fail = {"set": False}
+
+    def _apply_all(cfg, h, environ=None):
+        if fail["set"]:
+            src = SimpleNamespace(name="fake", result=SimpleNamespace(ok=False), skipped_existing=())
+            return SimpleNamespace(sources=[src], provenance={})
+        environ["W2_KEY"] = "good"
+        src = SimpleNamespace(name="fake", result=SimpleNamespace(ok=True), skipped_existing=())
+        return SimpleNamespace(sources=[src],
+                               provenance={"W2_KEY": SimpleNamespace(source="fake", authoritative=True)})
+
+    monkeypatch.setattr(registry, "apply_all", _apply_all)
+    assert env_loader.hydrate_profile_secret_sources(home) == {"W2_KEY": "good"}
+    assert hermes_home_key(home) in env_loader._APPLIED_HOMES
+
+    env_loader.reset_secret_source_cache(home)
+    fail["set"] = True
+    assert env_loader.hydrate_profile_secret_sources(home) == {"W2_KEY": "good"}
+    assert env_loader.get_secret_source_values(home) == {"W2_KEY": "good"}
+    assert hermes_home_key(home) not in env_loader._APPLIED_HOMES

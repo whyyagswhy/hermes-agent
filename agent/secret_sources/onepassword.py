@@ -69,6 +69,7 @@ _MISSING_BINARY_HINT = (
 
 # First matching rule wins.
 _OP_ERROR_RULES = (
+    (ErrorKind.RATE_LIMITED, ("rate limit", "rate-limited", "too many requests")),
     (ErrorKind.TIMEOUT, ("timed out",)),
     (ErrorKind.BINARY_MISSING, ("not found on path", "not an executable", "failed to invoke")),
     (ErrorKind.AUTH_FAILED, ("unauthorized", "not signed in", "session expired",
@@ -320,9 +321,10 @@ class OnePasswordSource(SecretSource):
         result.warnings.extend(warnings)
         if not valid:
             if not warnings:
-                result.fail("secrets.onepassword.enabled is true but the env: map is "
-                            "empty.  Add ENV_VAR: op://vault/item/field entries.", ErrorKind.NOT_CONFIGURED)
-            return result
+                return result.fail("secrets.onepassword.enabled is true but the env: map is "
+                                   "empty.  Add ENV_VAR: op://vault/item/field entries.",
+                                   ErrorKind.NOT_CONFIGURED)
+            return result.fail(warnings[-1], ErrorKind.NOT_CONFIGURED)
 
         binary_path = str(cfg.get("binary_path") or "")
         binary = find_op(binary_path)
@@ -340,6 +342,8 @@ class OnePasswordSource(SecretSource):
 
         result.secrets = secrets
         result.warnings.extend(fetch_warnings)
+        if not secrets and fetch_warnings:
+            return result.fail(fetch_warnings[-1], _classify_op_error(fetch_warnings[-1]))
         return result
 
 

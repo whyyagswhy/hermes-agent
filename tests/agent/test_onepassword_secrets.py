@@ -340,3 +340,25 @@ def test_apply_never_sets_lowercase_launch_only_key(monkeypatch, tmp_path):
     )
     assert "hermes_managed_dir" in result.skipped
     assert "hermes_managed_dir" not in os.environ
+
+
+def test_mapped_source_reports_failure_when_every_read_fails(monkeypatch, tmp_path):
+    fake_op = tmp_path / "op"
+    fake_op.write_text("")
+    monkeypatch.setattr(
+        op.subprocess, "run",
+        lambda *a, **k: _err(1, "Too many requests. Your client has been rate-limited"),
+    )
+    src = op.OnePasswordSource()
+    result = src.fetch({"enabled": True, "env": {"K": "op://V/I/F"}}, tmp_path)
+    assert not result.ok
+    assert result.secrets == {}
+    assert "rate-limited" in result.error
+    assert result.error_kind == op.ErrorKind.RATE_LIMITED
+
+
+def test_mapped_source_fails_when_no_reference_is_valid(monkeypatch, tmp_path):
+    src = op.OnePasswordSource()
+    result = src.fetch({"enabled": True, "env": {"not-a-var": "op://V/I/F"}}, tmp_path)
+    assert not result.ok
+    assert result.secrets == {}
