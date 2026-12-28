@@ -553,6 +553,55 @@ class TestGatewayRedeliverySweep:
         assert [r["obligation_id"] for r in dl.sweep_failed_for_runtime("slack")] == ["ob-1"]
 
     @pytest.mark.asyncio
+    async def test_flood_refusals_refund_the_attempt_so_the_reply_is_not_lost(self):
+        """A flood refusal means the platform asked us to wait, not that the reply should spend its
+        redelivery budget: repeated short waits must not abandon it before the flood ends."""
+        from types import SimpleNamespace
+
+        _record(platform="slack")
+        _orphan("ob-1")
+        adapter = MagicMock()
+        adapter.send = AsyncMock(return_value=SimpleNamespace(success=False, error="flood_control:8"))
+        runner = self._runner(adapter)
+        runner._schedule_flood_redelivery = MagicMock()
+
+        claimed = await runner._claim_pending_obligations()
+        assert await runner._redeliver_claimed_obligations(claimed) == 0
+        assert _row("ob-1")["state"] == "failed" and _row("ob-1")["attempts"] == 0
+        assert _row("ob-1")["last_error"] == "flood_control:8"
+
+        for _ in range(dl.MAX_ATTEMPTS + 1):
+            _execute("UPDATE delivery_obligations SET updated_at=? WHERE obligation_id='ob-1'",
+                     (time.time() - 60,))
+            claimed = dl.sweep_failed_for_runtime("slack")
+            assert len(claimed) == 1
+            assert await runner._redeliver_claimed_obligations(claimed) == 0
+            assert _row("ob-1")["state"] == "failed" and _row("ob-1")["attempts"] == 0
+
+        adapter.send = AsyncMock(return_value=SimpleNamespace(success=True, message_id="m1"))
+        _execute("UPDATE delivery_obligations SET updated_at=? WHERE obligation_id='ob-1'",
+                 (time.time() - 60,))
+        claimed = dl.sweep_failed_for_runtime("slack")
+        assert await runner._redeliver_claimed_obligations(claimed) == 1
+        assert _row("ob-1")["state"] == "delivered"
+
+    @pytest.mark.asyncio
+    async def test_permanent_result_with_flood_text_is_still_abandoned(self):
+        from types import SimpleNamespace
+
+        _record(platform="slack")
+        _orphan("ob-1")
+        adapter = MagicMock()
+        adapter.send = AsyncMock(return_value=SimpleNamespace(
+            success=False, error="flood_control:8", raw_response={"permanent": True}))
+        runner = self._runner(adapter)
+        runner._schedule_flood_redelivery = MagicMock()
+
+        claimed = await runner._claim_pending_obligations()
+        assert await runner._redeliver_claimed_obligations(claimed) == 0
+        assert _row("ob-1")["state"] == "abandoned"
+
+    @pytest.mark.asyncio
     async def test_boot_replays_relay_reply_with_saved_destination(self, monkeypatch):
         from types import SimpleNamespace
 
