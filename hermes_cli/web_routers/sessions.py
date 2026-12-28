@@ -981,6 +981,7 @@ def _project_for_display(messages: list, *, home=None, inline_images: bool = Tru
     )
     from agent.history_commentary import project_history_commentary
     from agent.prompt_builder import STEER_DISPLAY_KIND
+    from gateway.run_media_append import restore_auto_media_tags_for_display
     from agent.turn_failure_copy import CONTENT_REFUSED_DISPLAY_KIND, untyped_failed_turn_display_kind
 
     # inline_images=False (#116511): render content through the gateway's ``_coerce_message_text``
@@ -997,6 +998,7 @@ def _project_for_display(messages: list, *, home=None, inline_images: bool = Tru
 
     from session_rules.voice_transcripts import without_voice_transcript
 
+    messages = restore_auto_media_tags_for_display(messages)
     projected_messages = []
     for message in messages:
         message = _with_tool_call_labels(without_voice_transcript(message))  # model-only speech stays off display

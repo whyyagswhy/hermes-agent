@@ -104,6 +104,64 @@ def _collect_auto_append_media_tags(
     return media_tags, has_voice_directive
 
 
+def _repair_turn_media_tags(messages, repaired, start: int, end: int, delivered: set) -> None:
+    """Attach one turn's omitted MEDIA: tags to its final assistant row (display copies only)."""
+    segment = [m for m in messages[start:end] if isinstance(m, dict)]
+    tags, has_voice_directive = _collect_auto_append_media_tags(segment, history_media_paths=delivered)
+    if tags:
+        unique = (["[[audio_as_voice]]"] if has_voice_directive else []) + list(dict.fromkeys(tags))
+        suffix = "\n" + "\n".join(unique)
+        for offset in range(end - 1, start - 1, -1):
+            row = messages[offset]
+            if not isinstance(row, dict) or row.get("role") != "assistant":
+                continue
+            if row.get("display_kind") == "hidden":
+                continue
+            if row.get("tool_calls"):
+                break  # the turn ended in a tool call: there is no final reply to repair
+            content = row.get("content")
+            if isinstance(content, str) and content.strip() and "MEDIA:" not in content:
+                repaired[offset] = {**row, "content": content + suffix}
+            break
+    delivered.update(_collect_history_media_paths(segment))
+
+
+def _turn_start_indices(messages: list[Any]) -> list[int]:
+    """Indices of fresh human prompts; mid-turn steer/nudge/compaction rows keep a turn whole."""
+    from session_rules.turns import STEER_DISPLAY_KIND, is_compaction_summary_message
+
+    starts = []
+    for index, row in enumerate(messages):
+        if not isinstance(row, dict) or row.get("role") != "user":
+            continue
+        if row.get("display_kind") in (STEER_DISPLAY_KIND, "hidden") or is_compaction_summary_message(row):
+            continue
+        content = row.get("content")
+        if isinstance(content, str) and content.lstrip().startswith("[System:"):
+            continue
+        starts.append(index)
+    return starts
+
+
+def restore_auto_media_tags_for_display(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Recompute the MEDIA: tags the gateway appends to live replies but never stores (#178215).
+
+    ``TurnRunner._append_auto_media_tags`` only rewrites the outgoing reply, so a reopened
+    transcript shows a text-only row and the media player disappears when the saved row replaces
+    the live one. Each turn's tags come from its own producer tool results, deduped against what
+    earlier turns delivered; a reply that already carries a ``MEDIA:`` tag is left alone. Display
+    only: the input rows are never mutated and the model's stored context is unchanged.
+    """
+    repaired = list(messages)
+    delivered: set = set()
+    start = 0
+    for end in _turn_start_indices(messages) + [len(messages)]:
+        if end > start:
+            _repair_turn_media_tags(messages, repaired, start, end, delivered)
+        start = end
+    return repaired
+
+
 def _collect_history_media_paths(agent_history: list[dict[str, Any]]) -> set:
     """Dedup set of media paths already delivered (JSON-payload and assistant-message shapes alike).
 
