@@ -164,3 +164,31 @@ def test_skill_digest_memory_is_bounded_across_many_roots(tmp_path, monkeypatch)
         pb._build_skills_manifest(tmp_path / f"absent-{i}")
     assert len(pb._MANIFEST_DIGESTS) == pb._SKILLS_PROMPT_CACHE_MAX
     assert not any("absent-" in root for root in pb._MANIFEST_DIGESTS)
+
+
+def test_description_edit_is_reported_once_without_rebuilding_the_prompt(tmp_path, monkeypatch):
+    """A same-name description edit changes the routing index the model sees, so the first turn
+    after the edit names the new description; later turns (and a fresh agent reading the
+    transcript) stay quiet, and the cached system prompt is untouched."""
+    skills = _home(tmp_path, monkeypatch)
+    _write_skill(skills, "docker-ops", "Run containers.")
+    agent, history = _agent(tmp_path), []
+    prompt = "Identity.\n\n" + pb.build_skills_system_prompt()
+    assert _turn(agent, prompt, history) == ""
+
+    _write_skill(skills, "docker-ops", "Build and publish containers.")
+    note = _turn(agent, prompt, history)
+    assert "Updated:" in note and "    - docker-ops: Build and publish containers." in note
+    assert "docker-ops: Run containers." not in note
+    assert _turn(agent, prompt, history) == ""
+    assert _turn(_agent(tmp_path), prompt, history) == ""
+    assert "docker-ops: Run containers." in prompt
+
+
+def test_note_roundtrips_descriptions_with_trailing_brackets():
+    from agent.skills_index_delta import _parse, _render
+
+    added = {"alpha": "- alpha: Check the box]"}
+    updated = {"beta": "- beta: Bracket [v1]"}
+    removed = frozenset({"gamma"})
+    assert _parse(_render(added, updated, removed)) == (added, updated, removed)

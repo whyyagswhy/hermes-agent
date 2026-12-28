@@ -25,6 +25,7 @@ logger = logging.getLogger("run_agent")
 
 _NOTE_PREFIX = "[System: The skills available in this conversation changed after its system prompt was built."
 _ADDED_HEAD = "Now available (load with skill_view(name) when relevant, like the skills listed in the system prompt):"
+_UPDATED_HEAD = "Updated:"
 _REMOVED_HEAD = "No longer available:"
 _ACCURATE_AGAIN = " The skills listed in the system prompt are accurate again; earlier skill-change notes are superseded."
 _ROW = "    - "
@@ -32,13 +33,28 @@ _ROW = "    - "
 _BLOCK_RE = re.compile(r"<available_skills>\n?(.*?)</available_skills>", re.DOTALL)
 _NAMES_ONLY_RE = re.compile(r"\[names only\]:\s*(.+)$")
 
-_Delta = tuple[frozenset, frozenset]
+# Added rows, updated rows, removed names. Rows are normalized (``- name: description``) so a
+# re-rendered note compares equal regardless of the category indentation in the prompt.
+_Delta = tuple[dict[str, str], dict[str, str], frozenset]
 
 
 def _row_name(line: str) -> str:
     """Skill name of an index row (``    - name: description`` / ``    - name``). Split on ``": "``:
     plugin skills are qualified (``plugin:skill``), so a bare ``":"`` is part of the name."""
     return line.strip()[2:].split(": ", 1)[0].strip()
+
+
+def _norm_row(name: str, row: str) -> str:
+    return row.strip() or f"- {name}"
+
+
+def _believed(stored: dict[str, str], told: _Delta) -> dict[str, str]:
+    """The routing index the model believes it has: the prompt's rows as amended by the newest note."""
+    added, updated, removed = told
+    believed = {name: row for name, row in stored.items() if name not in removed}
+    believed.update(updated)
+    believed.update(added)
+    return believed
 
 
 def index_entries(prompt: Any) -> dict[str, str]:
@@ -55,14 +71,16 @@ def index_entries(prompt: Any) -> dict[str, str]:
     return entries
 
 
-def _render(added: dict[str, str], removed: set[str]) -> str:
-    if not added and not removed:
+def _render(added: dict[str, str], updated: dict[str, str], removed: frozenset[str]) -> str:
+    if not added and not updated and not removed:
         return f"{_NOTE_PREFIX}{_ACCURATE_AGAIN}]"
     parts = [_NOTE_PREFIX]
     if added:
         # Rows re-indented to _ROW: a one-skill category's row sits at category depth in the index,
-        # and _parse reads names back only from _ROW lines.
-        parts += [_ADDED_HEAD, *(_ROW + (added[name].lstrip() or f"- {name}")[2:] for name in sorted(added))]
+        # and _parse reads rows back only from _ROW lines.
+        parts += [_ADDED_HEAD, *(_ROW + added[name][2:] for name in sorted(added))]
+    if updated:
+        parts += [_UPDATED_HEAD, *(_ROW + updated[name][2:] for name in sorted(updated))]
     if removed:
         parts.append(f"{_REMOVED_HEAD} {', '.join(sorted(removed))}")
     return "\n".join(parts) + "]"
@@ -71,19 +89,33 @@ def _render(added: dict[str, str], removed: set[str]) -> str:
 def _parse(note: str) -> _Delta:
     """Inverse of :func:`_render` for the text that follows ``_NOTE_PREFIX``."""
     lines = note.split("\n")
-    added: set[str] = set()
-    if _ADDED_HEAD in lines[1:2]:
-        for line in lines[2:]:
-            if not line.startswith(_ROW):
-                break
-            added.add(_row_name(line.removesuffix("]")))
-    removed: set[str] = set()
-    for line in lines[1:]:
-        if line.startswith(_REMOVED_HEAD):
-            tail = line[len(_REMOVED_HEAD):].removesuffix("]")
-            removed = {n.strip() for n in tail.split(",") if n.strip()}
+    body: list[str] = []
+    for line in lines:
+        if line in (_ADDED_HEAD, _UPDATED_HEAD) or line.startswith(_REMOVED_HEAD) or line.startswith(_ROW):
+            body.append(line)
+        elif body:
             break
-    return frozenset(added), frozenset(removed)
+    if body and body[-1].endswith("]"):
+        body[-1] = body[-1][:-1].rstrip()
+    added: dict[str, str] = {}
+    updated: dict[str, str] = {}
+    removed: frozenset[str] = frozenset()
+    section: dict[str, str] | None = None
+    for line in body:
+        if line == _ADDED_HEAD:
+            section = added
+        elif line == _UPDATED_HEAD:
+            section = updated
+        elif line.startswith(_REMOVED_HEAD):
+            tail = line[len(_REMOVED_HEAD):]
+            removed = frozenset(n.strip() for n in tail.split(",") if n.strip())
+            section = None
+        elif section is not None and line.startswith(_ROW):
+            row = line.rstrip()
+            name = _row_name(row)
+            if name:
+                section[name] = _norm_row(name, row)
+    return added, updated, removed
 
 
 def _announced(conversation_history: Any) -> _Delta:
@@ -96,7 +128,7 @@ def _announced(conversation_history: Any) -> _Delta:
         text = (sidecar if isinstance(sidecar, str) else "") + "\n" + flatten_message_text(msg.get("content"))
         if _NOTE_PREFIX in text:
             return _parse(text.rsplit(_NOTE_PREFIX, 1)[1])
-    return frozenset(), frozenset()
+    return {}, {}, frozenset()
 
 
 def stage_skills_index_note(agent: Any, prompt: Any, conversation_history: Any) -> bool:
@@ -111,30 +143,33 @@ def stage_skills_index_note(agent: Any, prompt: Any, conversation_history: Any) 
     if getattr(agent, "provider", None) == "moa" or getattr(agent, "api_mode", None) == "codex_app_server":
         return False
     from agent.prompt_builder import HERMES_AGENT_HELP_GUIDANCE_NO_SKILLS  # health: allow PLC0415 -- gateway.session imports this module, and prompt_builder at module top pulls the approval package into that import
-    stored = index_entries(prompt)
+    stored = {name: _norm_row(name, row) for name, row in index_entries(prompt).items()}
     if not stored and not (isinstance(prompt, str) and HERMES_AGENT_HELP_GUIDANCE_NO_SKILLS in prompt):
         return False
     try:
         from agent.system_prompt import _skills_prompt
-        current = index_entries(_skills_prompt(agent))
+        current = {name: _norm_row(name, row) for name, row in index_entries(_skills_prompt(agent)).items()}
     except Exception:
         logger.debug("skills index delta: current index unavailable", exc_info=True)
         return False
     told = getattr(agent, "_skills_index_told", None)
     key = hash(prompt)
-    told_added, told_removed = told[1] if isinstance(told, tuple) and told[0] == key else _announced(conversation_history)
-    # What the model believes it can load: the prompt's index as amended by the newest note. A rebuilt
-    # prompt (compaction) that now lists what an earlier note announced needs no further note.
-    if (set(stored) | told_added) - told_removed == set(current):
-        agent._skills_index_told = (key, (told_added, told_removed))
+    told_delta = told[1] if isinstance(told, tuple) and told[0] == key else _announced(conversation_history)
+    # A rebuilt prompt (compaction) that now lists what an earlier note announced, or a note whose
+    # description edit was already delivered, needs no further note.
+    if _believed(stored, told_delta) == current:
+        agent._skills_index_told = (key, told_delta)
         return False
     added = {name: row for name, row in current.items() if name not in stored}
-    removed = set(stored) - set(current)
-    agent._skills_index_told = (key, (frozenset(added), frozenset(removed)))
-    agent._skills_index_note = _render(added, removed)
+    updated = {name: row for name, row in current.items()
+               if name in stored and row != stored[name]}
+    removed = frozenset(set(stored) - set(current))
+    delta = (added, updated, removed)
+    agent._skills_index_told = (key, delta)
+    agent._skills_index_note = _render(added, updated, removed)
     logger.info(
-        "Session %s: skills changed (+%d/-%d) since the system prompt was built; delivering the "
+        "Session %s: skills changed (+%d/~%d/-%d) since the system prompt was built; delivering the "
         "change as a turn note (prefix cache preserved).",
-        getattr(agent, "session_id", None), len(added), len(removed),
+        getattr(agent, "session_id", None), len(added), len(updated), len(removed),
     )
     return True
