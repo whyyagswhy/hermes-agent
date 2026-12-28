@@ -917,6 +917,78 @@ describe('optimistic rewind/reload turn-clock seeding (#86795)', () => {
   })
 })
 
+describe('rewound prompts carry the resend time (#178248)', () => {
+  // A branch copies the parent chat's prompt timestamps. Edit/restore/regenerate resends
+  // the prompt as a fresh turn, so the optimistic row must be stamped with now — the
+  // turn's "Worked for" footer measures from this timestamp once a history reload drops
+  // the live duration (a copied day-old timestamp renders as "Worked for 112h").
+  const original = () =>
+    createClientSessionState(null, [
+      row('u1', 'user', 'first', { timestamp: 100 }),
+      row('a1', 'assistant', 'answer', { timestamp: 101 })
+    ])
+  const nowMs = 1_700_000_000_000
+
+  const withClock = (run: () => void) => {
+    const spy = vi.spyOn(Date, 'now').mockReturnValue(nowMs)
+
+    try {
+      run()
+    } finally {
+      spy.mockRestore()
+    }
+  }
+
+  it('stamps an edited prompt with the resend time', () => {
+    withClock(() => {
+      const state = original()
+      const edited = { ...state.messages[0], parts: [textPart('edited')] }
+      const next = applyRewindOptimistic(state, 0, edited)
+
+      expect(next.messages.at(-1)?.timestamp).toBe(nowMs / 1000)
+    })
+  })
+
+  it('stamps a restored prompt with the resend time', () => {
+    withClock(() => {
+      const next = applyRewindOptimistic(original(), 0)
+
+      expect(next.messages.at(-1)?.timestamp).toBe(nowMs / 1000)
+    })
+  })
+
+  it('stamps a regenerated prompt with the resend time', () => {
+    withClock(() => {
+      const state = original()
+      const plan = planReload(state.messages, null)
+
+      expect(plan).not.toBeNull()
+
+      const next = applyReloadOptimistic(state, plan!)
+
+      expect(next.messages[plan!.userIndex]?.timestamp).toBe(nowMs / 1000)
+    })
+  })
+
+  it('keeps the resend time when reload clears an unbound prompt identity', () => {
+    withClock(() => {
+      const state = createClientSessionState(null, [
+        row('u1', 'user', 'first', { timestamp: 100, submissionId: 'sub-1' }),
+        row('a1', 'assistant', 'answer', { timestamp: 101 })
+      ])
+      const plan = planReload(state.messages, null)
+
+      expect(plan).not.toBeNull()
+      expect(plan!.submissionId).toBeUndefined()
+
+      const next = applyReloadOptimistic(state, plan!)
+
+      expect(next.messages[plan!.userIndex]?.submissionId).toBeUndefined()
+      expect(next.messages[plan!.userIndex]?.timestamp).toBe(nowMs / 1000)
+    })
+  })
+})
+
 describe('planConfirmedReload (#133716)', () => {
   const transcript = [
     row('u1', 'user', 'old prompt', { rowId: 11 }),

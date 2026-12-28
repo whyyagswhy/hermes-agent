@@ -958,6 +958,11 @@ export function applyReloadOptimistic(state: ClientSessionState, plan: ReloadPla
   // needs the SAME optimistic identity as the new wire submission; keeping
   // the old rowId makes a refresh correctly see *two different* prompts.
   const messages = state.messages.slice(0, plan.userIndex + 1)
+  const now = Date.now()
+  const target = messages[plan.userIndex]
+  if (target?.role === 'user') {
+    messages[plan.userIndex] = { ...target, timestamp: now / 1000 }
+  }
 
   if (plan.submissionId) {
     messages[plan.userIndex] = {
@@ -967,9 +972,9 @@ export function applyReloadOptimistic(state: ClientSessionState, plan: ReloadPla
       submissionId: plan.submissionId
     }
   } else {
-    const target = messages[plan.userIndex]
-    if (target && target.rowId === undefined && target.submissionId) {
-      messages[plan.userIndex] = { ...target, submissionId: undefined }
+    const kept = messages[plan.userIndex]
+    if (kept && kept.rowId === undefined && kept.submissionId) {
+      messages[plan.userIndex] = { ...kept, submissionId: undefined }
     }
     for (let i = plan.userIndex + 1; i < end; i++) {
       const m = state.messages[i]
@@ -989,7 +994,7 @@ export function applyReloadOptimistic(state: ClientSessionState, plan: ReloadPla
     // with no clock is settled by the first running=false heartbeat, so a
     // regenerate racing a heartbeat would lose its spinner mid-flight.
     turnLive: false,
-    turnStartedAt: Date.now()
+    turnStartedAt: now
   }
 }
 
@@ -1235,20 +1240,24 @@ export function applyRewindOptimistic(
   sourceIndex: number,
   editedMessage?: ChatMessage
 ): ClientSessionState {
+  const now = Date.now()
+  const source = editedMessage ?? state.messages[sourceIndex]
+  const messages = state.messages.slice(0, sourceIndex)
+  if (source) {
+    messages.push(source.role === 'user' ? { ...source, timestamp: now / 1000 } : source)
+  }
   return {
     ...state,
     awaitingResponse: true,
     busy: true,
     interrupted: false,
-    messages: editedMessage
-      ? [...state.messages.slice(0, sourceIndex), editedMessage]
-      : state.messages.slice(0, sourceIndex + 1),
+    messages,
     pendingBranchGroup: null,
     sawAssistantPayload: false,
     // Same as applyReloadOptimistic: seed the clock so the no-payload settle
     // gate holds through the submit round trip but never latches (#86795).
     turnLive: false,
-    turnStartedAt: Date.now()
+    turnStartedAt: now
   }
 }
 
