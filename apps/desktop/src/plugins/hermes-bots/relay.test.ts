@@ -1334,6 +1334,64 @@ describe('the roster loop forgets a machine that left', () => {
     stopBotRelay()
   })
 
+  it('stops asking a route that accepted the clear and backs off the route that keeps failing', async () => {
+    // A parked profile on a multiplexing gateway refuses the clear. Asking every route again
+    // each tick re-dials the profiles that already accepted (#178480).
+    hostMock.profileRoutes = vi.fn(async () => [route('a', { profile: 'default' }), route('a', { profile: 'parked' })])
+
+    let parkedFails = true
+
+    const calls = respondWith(call => {
+      if (call.method === 'bot_relay.roster.sync' && call.route.profile === 'parked' && parkedFails) {
+        throw new Error('Hermes gateway is not connected')
+      }
+
+      return {}
+    })
+
+    const { startBotRelay, stopBotRelay } = await loadRelay()
+    const clears = (profile: string) =>
+      calls.filter(call => call.method === 'bot_relay.roster.sync' && call.route.profile === profile)
+
+    startBotRelay()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(clears('default')).toHaveLength(1)
+    expect(clears('parked')).toHaveLength(1)
+
+    // Next tick: only the route that failed is asked again.
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(clears('default')).toHaveLength(1)
+    expect(clears('parked')).toHaveLength(2)
+
+    // The failing route's retry delay doubles each time, up to ten minutes.
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(clears('parked')).toHaveLength(2)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(clears('parked')).toHaveLength(3)
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(clears('parked')).toHaveLength(3)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(clears('parked')).toHaveLength(3)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(clears('parked')).toHaveLength(4)
+    await vi.advanceTimersByTimeAsync(480_000)
+    expect(clears('parked')).toHaveLength(5)
+    await vi.advanceTimersByTimeAsync(540_000)
+    expect(clears('parked')).toHaveLength(5)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(clears('parked')).toHaveLength(6)
+
+    // Once the route accepts, the clear is spent and no route is asked again.
+    parkedFails = false
+    await vi.advanceTimersByTimeAsync(600_000)
+    expect(clears('parked')).toHaveLength(7)
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(clears('parked')).toHaveLength(7)
+    expect(clears('default')).toHaveLength(1)
+
+    stopBotRelay()
+  })
+
   it('clears the roster of a sole connection that replaced the previous sole one', async () => {
     const calls = respondWith(call => {
       if (call.method === 'profiles.list') {

@@ -36,6 +36,11 @@ import type { ProfileRoute, RosterRow } from './types'
 // conflates a transient fetch failure with an empty connection') runs this loop
 // on fake timers and expects the next roster.sync 60 s after the first.
 const RELAY_ROSTER_INTERVAL_MS = 60_000
+// A sole connection's roster clear is asked of each route separately. One route whose
+// gateway keeps refusing (a parked profile, an older backend) is retried after a delay
+// that grows from one tick to this cap, instead of re-dialing every route that already
+// accepted on each tick (#178480).
+const RELAY_ROSTER_CLEAR_RETRY_MAX_MS = 10 * 60_000
 // Backstop cadence only (#93594): the push path below carries envelope latency,
 // so the interval poll exists for older backends that cannot signal
 // `bot_relay.outbox.pending`. On a shell with that door, the tick must not
@@ -76,7 +81,16 @@ interface RelayLifecycle {
   rosterGeneration: number
   /** Id of the sole connection whose roster clear went out; null once the peer set relays again. */
   rosterClearedFor: null | string
+  /** Routes of the sole connection the clear was pushed to, and each failing route's backoff. */
+  rosterClear: null | RelayRosterClear
   rosterTimer: null | ReturnType<typeof setInterval>
+}
+
+interface RelayRosterClear {
+  connectionId: string
+  cleared: Set<string>
+  failures: Map<string, number>
+  retryAt: Map<string, number>
 }
 
 const relay: RelayLifecycle = {
@@ -92,6 +106,7 @@ const relay: RelayLifecycle = {
   rosterBusy: false,
   rosterGeneration: 0,
   rosterClearedFor: null,
+  rosterClear: null,
   rosterTimer: null
 }
 
@@ -611,28 +626,44 @@ async function syncRelayRosters() {
       // forgets it — a replacement sole connection has never been told. An
       // empty route list (registry not loaded yet) must not spend the clear.
       if (peerCount(connections) === 1 && connections[0].id !== relay.rosterClearedFor) {
-        const cleared = await Promise.all(
+        const connectionId = connections[0].id
+        if (relay.rosterClear?.connectionId !== connectionId) {
+          relay.rosterClear = { connectionId, cleared: new Set(), failures: new Map(), retryAt: new Map() }
+        }
+        const clear = relay.rosterClear
+        const now = Date.now()
+        await Promise.all(
           connections.map(async connection => {
             if (!isCurrent()) {
-              return false
+              return
+            }
+            const key = JSON.stringify(connection.route)
+            if (clear.cleared.has(key) || now < (clear.retryAt.get(key) ?? 0)) {
+              return
             }
 
             try {
               await mailboxRequest(connection.route, 'bot_relay.roster.sync', { agents: [] })
-
-              return true
+              clear.cleared.add(key)
+              clear.failures.delete(key)
+              clear.retryAt.delete(key)
             } catch {
               // An older backend without the relay RPCs, but also a socket that is not up yet —
-              // requestProfile throws for both. Either way this gateway still holds the departed
-              // machine's agents, so the clear is NOT spent and the next tick tries again.
-              return false
+              // requestProfile throws for both. Either way this route's gateway still holds the
+              // departed machine's agents, so it is retried after a delay doubling each miss.
+              const failures = (clear.failures.get(key) ?? 0) + 1
+              clear.failures.set(key, failures)
+              clear.retryAt.set(
+                key,
+                now + Math.min(RELAY_ROSTER_CLEAR_RETRY_MAX_MS, RELAY_ROSTER_INTERVAL_MS * 2 ** (failures - 1))
+              )
             }
           })
         )
 
         // Spend it only once every gateway has actually forgotten.
-        if (isCurrent() && cleared.every(Boolean)) {
-          relay.rosterClearedFor = connections[0].id
+        if (isCurrent() && connections.every(connection => clear.cleared.has(JSON.stringify(connection.route)))) {
+          relay.rosterClearedFor = connectionId
         }
       }
 
@@ -640,6 +671,7 @@ async function syncRelayRosters() {
     }
 
     relay.rosterClearedFor = null
+    relay.rosterClear = null
 
     const agentsByConnection = new Map<string, RelayAgentRow[]>()
     // One profiles.list per connection: its routes share a socket and answer one profile set.
@@ -1169,6 +1201,7 @@ function scheduleRelayPushDrain() {
 export function startBotRelay() {
   relay.disposed = false
   relay.rosterClearedFor = null
+  relay.rosterClear = null
 
   // A relayed Webapp session pop-out tab connects only to its pinned gateway
   // through the hub's /api/relay/<id> proxy and must not start the hub-wide
