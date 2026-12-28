@@ -310,11 +310,57 @@ def _spillover_retention_hours() -> int:
 _ARCHIVE_PATH_RE = re.compile(r"(?:^|[/\\])(?:spillover|hermes-results|pruned)[/\\][^/\\]+$")
 
 
+def _archive_content_digest(stem: str) -> str | None:
+    digests = [token for token in re.split(r"[^0-9A-Za-z]+", stem)
+               if re.fullmatch(r"[0-9a-fA-F]{16}", token)]
+    return digests[-1].lower() if digests else None
+
+
+def _archive_candidates(path: str) -> list[str]:
+    """Paths under this home's archive dirs for the call *path* names, newest first (at most 5).
+
+    Models sometimes miscopy an archive path (a neighbouring timestamp, the other extension). An
+    archive proves it is the one named by its content digest (the call-id prefix can repeat across
+    sessions), so only a still-present archive whose bytes match that digest is named instead of
+    claiming the result expired; with no digest in the name only the exact stem matches."""
+    home = hermes_constants.get_hermes_home()
+    asked_stem = PurePath(path.replace("\\", "/")).stem
+    asked_digest = _archive_content_digest(asked_stem)
+    found = []
+    for subdir in _ARCHIVE_SUBDIRS:
+        try:
+            entries = list((home / subdir).iterdir())
+        except OSError:
+            continue
+        for candidate in entries:
+            digest = _archive_content_digest(candidate.stem)
+            matches = digest == asked_digest if asked_digest else candidate.stem == asked_stem
+            if not matches:
+                continue
+            try:
+                info = candidate.stat()
+                if not candidate.is_file() or (
+                        digest and _file_digest(str(candidate), info.st_mtime_ns, info.st_size) != digest):
+                    continue
+            except OSError:
+                continue
+            found.append((info.st_mtime, candidate))
+    found.sort(key=lambda item: item[0], reverse=True)
+    prefix = PurePath(hermes_constants.display_hermes_home(home)).as_posix()
+    return [f"{prefix}/{candidate.relative_to(home).as_posix()}" for _, candidate in found[:5]]
+
+
 def expired_archive_fields(path: str) -> dict:
     """Extra read_file not-found fields for a persisted-tool-result path: the archive was pruned,
-    so the model gets "expired" instead of a generic miss it might take for a typo (#126351)."""
+    so the model gets "expired" instead of a generic miss it might take for a typo (#126351),
+    unless an archive of the same call is still on disk under a miscopied name."""
     if not isinstance(path, str) or not _ARCHIVE_PATH_RE.search(path):
         return {}
+    if candidates := _archive_candidates(path):
+        return {"archive_candidates": candidates, "hint": (
+            "No archive exists at that exact path, but this persisted tool result archive is still "
+            "on disk; the path was probably miscopied. Read one of archive_candidates instead of "
+            "re-running the original tool.")}
     return {"expired": True, "hint": (
             "This was a persisted tool result archive and it has expired (pruned with its "
             "session or by the cache sweep); the full output is no longer recoverable. Inspect "

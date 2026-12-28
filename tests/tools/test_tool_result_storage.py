@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 from unittest.mock import MagicMock, patch
@@ -644,6 +645,36 @@ class TestSpillover:
         assert expired["error"].startswith("File not found:")
         assert expired.get("expired") is True and "expired" in expired["hint"]
         assert "expired" not in plain and "expired" not in (plain.get("hint") or "")
+
+    def test_read_file_on_miscopied_archive_path_names_the_real_archive(self, tmp_path, monkeypatch):
+        """A miscopied archive name (wrong extension or a neighbouring timestamp) points at the
+        archive still on disk instead of reporting it expired; an unmatched miss stays expired."""
+        monkeypatch.setenv("TERMINAL_CWD", str(tmp_path))
+        monkeypatch.chdir(tmp_path)
+        from tools.builtin.files.tool import read_file_tool
+        path, _stub = write_pruned_original("row\n" * 100, "s1", "browser_exec", "call_miscopy")
+        assert path
+        stamp = "T" + path.rsplit("T", 1)[1][:6] + "Z"
+
+        wrong_ext = json.loads(read_file_tool(path[:-4] + ".json", task_id="t_miscopy_ext"))
+        wrong_stamp = json.loads(read_file_tool(path.replace(stamp, "T000000Z"), task_id="t_miscopy_stamp"))
+        unrelated = json.loads(read_file_tool(
+            path.rsplit("_", 2)[0] + "_deadbeef_0123456789abcdef.txt", task_id="t_miscopy_other"))
+
+        for reply in (wrong_ext, wrong_stamp):
+            assert reply.get("expired") is not True
+            assert [Path(p).resolve() for p in reply["archive_candidates"]] == [Path(path).resolve()]
+            assert "miscopied" in reply["hint"]
+        assert unrelated.get("expired") is True and "archive_candidates" not in unrelated
+
+        other_session, _other_stub = write_pruned_original(
+            "other\n" * 100, "s2", "browser_exec", "call_miscopy")
+        assert other_session and other_session != path
+        collided = json.loads(read_file_tool(path[:-4] + ".json", task_id="t_miscopy_collided"))
+        assert [Path(p).resolve() for p in collided["archive_candidates"]] == [Path(path).resolve()]
+        os.remove(path)
+        gone = json.loads(read_file_tool(path[:-4] + ".json", task_id="t_miscopy_gone"))
+        assert gone.get("expired") is True and "archive_candidates" not in gone
 
 # ── recovery hint in the persisted preview ────────────────────────────
 
