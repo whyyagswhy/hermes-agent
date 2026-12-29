@@ -191,19 +191,24 @@ def _serialized_length_for_budget(value: Any) -> int:
         return len(str(value))
 
 
-def _reasoning_details_text_chars(value: Any) -> int:
-    """Thinking-text chars inside a ``reasoning_details`` envelope (never the signed/base64 envelope blobs)."""
+def _reasoning_details_text(value: Any) -> str:
+    """Thinking text inside a ``reasoning_details`` envelope (never the signed/base64 envelope blobs)."""
     if isinstance(value, str):
-        return len(value)
+        return value
     parts = [value] if isinstance(value, dict) else value if isinstance(value, list) else []
-    return sum(
-        len(part)
+    return "".join(
+        part
         if isinstance(part, str)
-        else sum(len(t) for t in (part.get(k) for k in ("thinking", "text", "summary")) if isinstance(t, str))
+        else "".join(t for t in (part.get(k) for k in ("thinking", "text", "summary")) if isinstance(t, str))
         if isinstance(part, dict)
-        else 0
+        else ""
         for part in parts
     )
+
+
+def _reasoning_details_text_chars(value: Any) -> int:
+    """Thinking-text chars inside a ``reasoning_details`` envelope (never the signed/base64 envelope blobs)."""
+    return len(_reasoning_details_text(value))
 
 
 def _estimate_msg_budget_tokens(msg: dict, charge_stale_thinking: bool = True) -> int:
@@ -234,9 +239,14 @@ def _estimate_msg_budget_tokens(msg: dict, charge_stale_thinking: bool = True) -
     for key in _NEWEST_TURN_ONLY_BUDGET_KEYS:
         if key == "reasoning" and _skip_reasoning_dup:
             continue
-        tokens += _serialized_length_for_budget(msg.get(key)) // _CHARS_PER_TOKEN
+        value = msg.get(key)
+        tokens += (
+            estimate_tokens_rough(value)
+            if isinstance(value, str)
+            else _serialized_length_for_budget(value) // _CHARS_PER_TOKEN
+        )
     if not (msg.get("reasoning") or msg.get("reasoning_content")):
-        tokens += _reasoning_details_text_chars(msg.get("reasoning_details")) // _CHARS_PER_TOKEN
+        tokens += estimate_tokens_rough(_reasoning_details_text(msg.get("reasoning_details")))
     return tokens
 
 
