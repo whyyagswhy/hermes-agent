@@ -8,6 +8,8 @@ providers, all deterministically (no LLM, no network).
 """
 from typing import Optional
 
+import pytest
+
 from agent.memory_manager import MemoryManager
 from agent.memory_provider import MemoryProvider, RecallStatus
 
@@ -65,3 +67,49 @@ def test_failing_provider_is_skipped_not_fatal():
     mgr.add_provider(_FakeProvider("hindsight", RecallStatus("Hindsight", 1)))
     # The raising provider is swallowed; the healthy one still surfaces.
     assert "Hindsight" in mgr.describe_recall()
+
+
+class _PrefetchManager:
+    def on_turn_start(self, *args, **kwargs):
+        pass
+
+    def prefetch_all(self, query, *, session_id=""):
+        return "Recalled memory content"
+
+    def describe_recall(self):
+        return "🧠 Hindsight — recalled 2 memories"
+
+
+def _turn_agent(platform: str):
+    from types import SimpleNamespace
+
+    emitted = []
+    agent = SimpleNamespace(
+        _memory_manager=_PrefetchManager(),
+        _user_turn_count=1,
+        session_id="s1",
+        model="test-model",
+        platform=platform,
+        _emit_status=emitted.append,
+    )
+    return agent, emitted
+
+
+@pytest.mark.parametrize("platform", ["email", "telegram", "discord", "slack"])
+def test_messaging_platforms_do_not_send_recall_status_as_a_message(platform):
+    """A messaging chat gets no out-of-band status rail, so the recall indicator must not
+    become a standalone message (a whole extra email on the Email gateway)."""
+    from agent.turn_context import _memory_turn_start_and_prefetch
+
+    agent, emitted = _turn_agent(platform)
+    assert _memory_turn_start_and_prefetch(agent, "what did we decide about the budget", {}, "") == "Recalled memory content"
+    assert emitted == []
+
+
+@pytest.mark.parametrize("platform", ["cli", "tui", "desktop"])
+def test_interactive_platforms_keep_the_recall_status(platform):
+    from agent.turn_context import _memory_turn_start_and_prefetch
+
+    agent, emitted = _turn_agent(platform)
+    assert _memory_turn_start_and_prefetch(agent, "what did we decide about the budget", {}, "") == "Recalled memory content"
+    assert emitted == ["🧠 Hindsight — recalled 2 memories"]
