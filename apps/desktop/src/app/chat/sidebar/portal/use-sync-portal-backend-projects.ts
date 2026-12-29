@@ -233,10 +233,12 @@ export function useSyncPortalBackendProjects(
   }, [gatewayState])
 
   useEffect(() => {
-    if (gatewayState !== 'open') {
+    const profile = activeProfile?.trim()
+
+    if (gatewayState !== 'open' || !profile) {
       return
     }
 
-    void syncPortalAgentProjects({ connectionId: activeConnection ?? null, profile: activeProfile || 'default' })
+    void syncPortalAgentProjects({ connectionId: activeConnection ?? null, profile })
   }, [activeBackendProjects, activeConnection, activeProfile, gatewayState])
 }
