@@ -8,6 +8,7 @@ env-backend wrapper already uses), so whichever interpreter adopts the checkpoin
 (the session's next worker, the owner at startup) tails the same file and collects the exit.
 """
 import codecs
+import re
 from contextlib import suppress
 import logging
 import os
@@ -77,6 +78,46 @@ def recorded_exit_code(log) -> Optional[int]:
         return None
 
 
+SHELL_NOISE_SUBSTRINGS = (
+    "no job control in this shell", "cannot set terminal process group",
+    "tcsetattr: Inappropriate ioctl for device")
+_SHELL_NOISE_PGRP_RE = re.compile(r"^bash: .*\(-?\d+\): ")
+_SHELL_NOISE_TWIN_RE = re.compile(r"^bash: [^:]*$")
+
+
+class _ShellNoiseFilter:
+    """Strip the ``bash -lic`` startup-warning pair from the head of an output stream.
+
+    English messages match ``SHELL_NOISE_SUBSTRINGS``. bash translates them on
+    non-English locales, so the pair is also recognized by shape: the pgrp warning
+    keeps the untranslated ``bash: ... (-N): `` prefix, and its companion is the
+    immediately following colon-free ``bash:`` line. The pgrp line is held until
+    its neighbor decides it: a pgrp-shaped line without that companion is real
+    output and is released intact. The two warnings arrive in separate write()s,
+    so the held line crosses chunks."""
+
+    def __init__(self) -> None:
+        self._pending_pgrp: Optional[str] = None
+
+    def clean(self, text: str) -> str:
+        out = []
+        for raw in text.splitlines(keepends=True):
+            line = raw.removesuffix("\n")
+            if self._pending_pgrp is not None:
+                if _SHELL_NOISE_TWIN_RE.match(line):
+                    self._pending_pgrp = None
+                    continue
+                out.append(self._pending_pgrp)
+                self._pending_pgrp = None
+            if any(noise in line for noise in SHELL_NOISE_SUBSTRINGS):
+                continue
+            if _SHELL_NOISE_PGRP_RE.match(line):
+                self._pending_pgrp = raw
+                continue
+            out.append(raw)
+        return "".join(out)
+
+
 class ProcessOutputLogMixin:
     """The subclass supplies ``_ingest_output``, ``_clean_shell_noise``, ``_finish_reader``,
     ``_finish_exited`` and ``_detached_host_fate``. See ProcessRegistry."""
@@ -90,11 +131,12 @@ class ProcessOutputLogMixin:
         session._reader_selectable = True
 
         head_noise = True
+        noise = _ShellNoiseFilter()
 
         def ingest(text: str) -> None:
             nonlocal head_noise
             if head_noise:  # ``bash -lic`` startup warnings, as the pipe reader strips them
-                text = self._clean_shell_noise(text)
+                text = noise.clean(text)
                 head_noise = not text.strip()
             self._ingest_output(session, text)
 

@@ -9,6 +9,7 @@ from contextlib import suppress
 import logging
 import os
 import platform
+import re
 import shlex
 import signal
 import subprocess
@@ -37,7 +38,9 @@ from agent.completion_notices.rendering import (
     HEARTBEAT_OUTPUT_CHARS, format_process_notification, is_child_process_notification, should_surface_notification)
 from terminal_backends.process_registry_checkpoint import ProcessCheckpointMixin
 from terminal_backends.process_registry_env_scope import ProcessEnvScopeMixin
-from terminal_backends.process_registry_output_log import ProcessOutputLogMixin, open_output_log, record_exit_command, worker_output_log
+from terminal_backends.process_registry_output_log import (
+    ProcessOutputLogMixin, SHELL_NOISE_SUBSTRINGS, _ShellNoiseFilter,
+    open_output_log, record_exit_command, worker_output_log)
 from terminal_backends.process_registry_ownership import ProcessOwnershipMixin
 from terminal_backends.process_registry_termination import ProcessTerminationMixin
 from terminal_backends.process_registry_results import (
@@ -263,9 +266,7 @@ class ProcessRegistry(ProcessTerminationMixin, ProcessCheckpointMixin, ProcessOu
     Thread-safe: accessed from executor threads (terminal_tool, process handlers),
     the gateway asyncio loop (watchers, reset checks) and the cleanup thread."""
 
-    _SHELL_NOISE_SUBSTRINGS = (
-        "no job control in this shell", "cannot set terminal process group",
-        "tcsetattr: Inappropriate ioctl for device")
+    _SHELL_NOISE_SUBSTRINGS = SHELL_NOISE_SUBSTRINGS
 
     # Class default so registries built via __new__ (tests) still restore on first drain.
     _completions_restored = False
@@ -371,10 +372,7 @@ class ProcessRegistry(ProcessTerminationMixin, ProcessCheckpointMixin, ProcessOu
     @staticmethod
     def _clean_shell_noise(text: str) -> str:
         """Strip shell startup warnings from the beginning of output."""
-        lines = text.split("\n")
-        while lines and any(noise in lines[0] for noise in ProcessRegistry._SHELL_NOISE_SUBSTRINGS):
-            lines.pop(0)
-        return "\n".join(lines)
+        return _ShellNoiseFilter().clean(text)
 
     def _emit_output(self, session: ProcessSession, chunk: str) -> None:
         """Forward a chunk to the live-output sink; called from reader threads, never raises."""
@@ -902,6 +900,7 @@ class ProcessRegistry(ProcessTerminationMixin, ProcessCheckpointMixin, ProcessOu
         # reader can wake between them; strip leading noise from every chunk until the
         # process has produced real output, not just from the first read.
         head_noise = True
+        noise = _ShellNoiseFilter()
         # A split multibyte UTF-8 char would become U+FFFD with stateless decoding; the
         # incremental decoder holds the partial sequence until the rest arrives.
         decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")  # (openclaw/openclaw#112325)
@@ -909,7 +908,7 @@ class ProcessRegistry(ProcessTerminationMixin, ProcessCheckpointMixin, ProcessOu
         def _append_chunk(chunk: str):
             nonlocal head_noise
             if head_noise:
-                chunk = self._clean_shell_noise(chunk)
+                chunk = noise.clean(chunk)
                 head_noise = not chunk.strip()
             self._ingest_output(session, chunk)
         _waiter = None
