@@ -18,12 +18,13 @@ from gateway.platforms.shared_ingress import is_wildcard_host
 logger = logging.getLogger(__name__)
 
 def has_live_listener(host: str, port: int) -> bool:
-    """Blocking probe: True when something accepts connections on ``host:port``. Refused = nobody listens;
-    any other failure (timeout, unroutable) is treated as live so the caller stays exclusive."""
+    """Blocking probe: True when something accepts connections on ``host:port``. Refused or timed out =
+    nobody listens (on macOS a closed port on the machine's own Tailscale address times out instead of
+    refusing); any other failure (unroutable) is treated as live so the caller stays exclusive."""
     try:
         with socket.create_connection((host, port), timeout=1.0):
             return True
-    except ConnectionRefusedError:
+    except (ConnectionRefusedError, TimeoutError):
         return False
     except OSError:
         return True
