@@ -304,7 +304,7 @@ function partitionSidebarNav(
   return { coreItems, pluginItems };
 }
 
-function buildRoutes(
+export function buildRoutes(
   builtinRoutes: Record<string, ComponentType>,
   manifests: PluginManifest[],
 ): Array<{
@@ -317,7 +317,16 @@ function buildRoutes(
 
   for (const m of manifests) {
     if (m.tab.override) {
-      byOverride.set(m.tab.override, m);
+      const owner = byOverride.get(m.tab.override);
+      if (owner) {
+        if (import.meta.env.DEV) {
+          console.warn(
+            `Plugin "${m.name}" is ignored: its tab.override "${m.tab.override}" is already claimed by plugin "${owner.name}".`,
+          );
+        }
+      } else {
+        byOverride.set(m.tab.override, m);
+      }
     } else {
       addons.push(m);
     }
