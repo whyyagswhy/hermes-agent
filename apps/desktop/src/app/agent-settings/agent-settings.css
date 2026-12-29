@@ -573,6 +573,24 @@
   white-space: nowrap;
 }
 
+/* The heading's ⋯ section menu: the same quiet control the classic Bots pane puts there. */
+.agent-directory-group-menu {
+  display: inline-flex;
+  width: 1.5rem;
+  height: 1.5rem;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--portal-radius-control);
+  color: var(--portal-nav-count-ink);
+}
+
+.agent-directory-group-menu:hover,
+.agent-directory-group-menu:focus-visible,
+.agent-directory-group-menu[data-state='open'] {
+  color: var(--portal-text-primary);
+}
+
 .agent-directory-group-chevron {
   width: 0.875rem;
   height: 0.875rem;

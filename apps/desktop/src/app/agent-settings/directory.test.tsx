@@ -630,6 +630,57 @@ describe('Bot Mode roster sections on the Agents page', () => {
     )
     expect(ops.getAttribute('data-drop-hover')).toBeNull()
   })
+
+  it('manages a section from its heading menu: reorder, rename, and delete', async () => {
+    stubMenuDomApis()
+    $botSections.set([
+      { id: 'r', name: 'Research' },
+      { id: 'w', name: 'Writing' }
+    ])
+    mountDirectory()
+
+    const openMenu = (name: string) => {
+      fireEvent.pointerDown(screen.getByRole('button', { name: botsText().sections.options(name) }), {
+        button: 0,
+        ctrlKey: false,
+        pointerType: 'mouse'
+      })
+    }
+
+    openMenu('Research')
+    fireEvent.click(await screen.findByRole('menuitem', { name: botsText().sections.moveDown }))
+    await waitFor(() =>
+      expect(sectionsShown()).toEqual([
+        ['Writing', 'Drafts · Laptop'],
+        ['Research', 'Literature · Laptop'],
+        [expect.stringMatching(/unassigned/i), 'Notes · Laptop']
+      ])
+    )
+
+    openMenu('Writing')
+    fireEvent.click(await screen.findByRole('menuitem', { name: botsText().sections.rename }))
+    const dialog = await screen.findByRole('dialog', { name: botsText().sections.renameTitle })
+    fireEvent.change(within(dialog).getByLabelText(botsText().sections.nameLabel), {
+      target: { value: 'Drafts desk' }
+    })
+    fireEvent.click(within(dialog).getByRole('button', { name: en.common.save }))
+    await waitFor(() =>
+      expect(sectionsShown()).toEqual([
+        ['Drafts desk', 'Drafts · Laptop'],
+        ['Research', 'Literature · Laptop'],
+        [expect.stringMatching(/unassigned/i), 'Notes · Laptop']
+      ])
+    )
+
+    openMenu('Research')
+    fireEvent.click(await screen.findByRole('menuitem', { name: en.common.delete }))
+    await waitFor(() =>
+      expect(sectionsShown()).toEqual([
+        ['Drafts desk', 'Drafts · Laptop'],
+        [expect.stringMatching(/unassigned/i), 'Notes · Laptop', 'Literature · Laptop']
+      ])
+    )
+  })
 })
 
 it('uses the Agents directory’s own wording for its three actions', () => {

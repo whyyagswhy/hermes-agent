@@ -1,5 +1,6 @@
 import './agent-settings.css'
 
+import { host } from '@hermes/plugin-sdk'
 import { useStore } from '@nanostores/react'
 import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
@@ -9,6 +10,13 @@ import { AgentOrb } from '@/components/ui/agent-orb'
 import { Button } from '@/components/ui/button'
 import { Codicon } from '@/components/ui/codicon'
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from '@/components/ui/context-menu'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger
+} from '@/components/ui/dropdown-menu'
 import { ErrorState } from '@/components/ui/error-state'
 import { SearchField } from '@/components/ui/search-field'
 import { useI18n } from '@/i18n'
@@ -17,7 +25,14 @@ import { qualifiedAgentLabel } from '@/lib/machine-label'
 import { $lastRoster } from '@/plugins/hermes-bots/data'
 import { useBots } from '@/plugins/hermes-bots/i18n'
 import type { RosterRow } from '@/plugins/hermes-bots/types'
-import { createBotSection, moveBotsToSection } from '@/plugins/hermes-bots/user-sections'
+import {
+  $botSections,
+  createBotSection,
+  deleteBotSection,
+  moveBotSection,
+  moveBotsToSection,
+  renameBotSection
+} from '@/plugins/hermes-bots/user-sections'
 import { SectionNameDialog } from '@/plugins/hermes-bots/user-sections-ui'
 import { $sidebarAgentExpanded } from '@/store/agent-sidebar-preferences'
 import { $connectionsRegistry } from '@/store/connection-registry-state'
@@ -258,10 +273,28 @@ function AgentDirectorySections({ blocks, isDefault, searching }: AgentDirectory
   const expanded = useStore($sidebarAgentExpanded)
   const roster = useStore($lastRoster)
   const owner = useSimplifiedOwner()
+  const storedSections = useStore($botSections)
   const [dropTarget, setDropTarget] = useState<null | string>(null)
   // The card whose Move to section → New section… is naming a section that then files it.
   const [naming, setNaming] = useState<null | RosterRow>(null)
+  // The section heading whose Rename… is open, with the members a rename re-stamps.
+  const [renaming, setRenaming] = useState<null | { id: string; name: string; rows: RosterRow[] }>(null)
   const agentsById = new Map(blocks.flatMap(block => block.rows).map(agent => [agent.id, agent]))
+
+  const rowsOf = (agents: readonly SimplifiedAgent[]) => agents.map(agent => agentRosterRow(agent, roster, owner))
+
+  const removeSection = (id: string, name: string, agents: readonly SimplifiedAgent[]) => {
+    const { members, undo } = deleteBotSection(id, rowsOf(agents))
+
+    // No confirmation: nothing is lost (the agents fall back to Unassigned) and
+    // the toast's Undo puts the section and its members back.
+    host.notify({
+      action: { label: b.sections.undo, onClick: undo },
+      durationMs: 8_000,
+      kind: 'info',
+      message: b.sections.deleted(name, members.length)
+    })
+  }
 
   const sections = blocks
     .filter(block => block.rows.length > 0 || (block.id && !searching))
@@ -269,6 +302,44 @@ function AgentDirectorySections({ blocks, isDefault, searching }: AgentDirectory
       const id = JSON.stringify(['agents-page-section', block.id])
       const open = searching || (expanded[id] ?? true)
       const name = block.name || b.sections.unassigned
+      const sectionId = block.id
+      const order = sectionId ? storedSections.findIndex(section => section.id === sectionId) : -1
+      const action =
+        sectionId && !searching ? (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                aria-label={b.sections.options(name)}
+                className="agent-directory-group-menu"
+                type="button"
+              >
+                <Codicon name="ellipsis" />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem onSelect={() => setRenaming({ id: sectionId, name, rows: rowsOf(block.rows) })}>
+                <Codicon className="mr-1.5" name="edit" />
+                {b.sections.rename}
+              </DropdownMenuItem>
+              <DropdownMenuItem disabled={order <= 0} onSelect={() => moveBotSection(sectionId, -1)}>
+                <Codicon className="mr-1.5" name="arrow-up" />
+                {b.sections.moveUp}
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                disabled={order < 0 || order >= storedSections.length - 1}
+                onSelect={() => moveBotSection(sectionId, 1)}
+              >
+                <Codicon className="mr-1.5" name="arrow-down" />
+                {b.sections.moveDown}
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={() => removeSection(sectionId, name, block.rows)} variant="destructive">
+                <Codicon className="mr-1.5" name="trash" />
+                {t.common.delete}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : undefined
 
       return (
         <div
@@ -302,6 +373,7 @@ function AgentDirectorySections({ blocks, isDefault, searching }: AgentDirectory
           role="group"
         >
           <PageSectionHeader
+            action={action}
             heading="h3"
             meta={block.rows.length}
             title={
@@ -335,6 +407,13 @@ function AgentDirectorySections({ blocks, isDefault, searching }: AgentDirectory
         onOpenChange={open => !open && setNaming(null)}
         onSubmit={name => createBotSection(name, naming ? [naming] : [])}
         open={naming !== null}
+      />
+      <SectionNameDialog
+        initialName={renaming?.name ?? ''}
+        mode="rename"
+        onOpenChange={open => !open && setRenaming(null)}
+        onSubmit={name => renaming && renameBotSection(renaming.id, name, renaming.rows)}
+        open={renaming !== null}
       />
     </>
   )
