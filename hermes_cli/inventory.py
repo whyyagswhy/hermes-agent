@@ -209,6 +209,35 @@ def build_models_payload(
     return {"providers": rows, "model": ctx.current_model, "provider": ctx.current_provider}
 
 
+def _is_local_gateway_url(url: str) -> bool:
+    from urllib.parse import urlsplit
+
+    raw = str(url or "").strip().lower()
+    if not raw:
+        return False
+    try:
+        host = urlsplit(raw if "://" in raw else f"http://{raw}").hostname or ""
+    except ValueError:
+        return False
+    return host in {"127.0.0.1", "localhost", "0.0.0.0", "::1"}
+
+
+def _collapse_local_gateway_prefixed_models(row: dict) -> None:
+    """A local OpenAI-compatible gateway can publish both ``foo`` and ``foo/<vendor>`` for
+    one model; keep the vendor-pinned spelling and drop the bare twin so the picker does not
+    list every model twice."""
+    if not _is_local_gateway_url(str(row.get("api_url") or row.get("base_url") or "")):
+        return
+    models = row.get("models") or []
+    suffixed_heads = {m.rsplit("/", 1)[0].strip().lower() for m in models if "/" in m}
+    if not suffixed_heads:
+        return
+    filtered = [m for m in models if "/" in m or m.lower() not in suffixed_heads]
+    if len(filtered) < len(models):
+        row["models"] = filtered
+        row["total_models"] = len(filtered)
+
+
 def _strip_aggregator_overlaps(rows: list[dict]) -> None:
     """Drop models from TRUE routing aggregators (OpenRouter, custom:* proxies) that a user-defined
     provider also serves. The is_user_defined guard matters: is_routing_aggregator() is True for every
@@ -245,6 +274,7 @@ def _strip_aggregator_overlaps(rows: list[dict]) -> None:
         if row.get("is_user_defined"):
             if builtin_aggregators and _duplicates_builtin_aggregator(row):
                 continue  # the twin IS that aggregator; it must not retro-strip it
+            _collapse_local_gateway_prefixed_models(row)
             user_models.update(m.lower() for m in (row.get("models") or []))
     if not user_models:
         return

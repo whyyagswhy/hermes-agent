@@ -615,6 +615,33 @@ def test_aggregator_dedup_removes_overlapping_models():
 
 
 
+def test_local_gateway_collapses_bare_and_vendor_suffixed_model_ids():
+    """A local OpenAI-compatible gateway that lists both a bare id and a provider-prefixed
+    ``<model>/<vendor>`` spelling must not show every model twice in the picker. The suffixed
+    spelling keeps the vendor routing choice; the bare twin is dropped. (#178687)"""
+    rows = [
+        _user_provider_row("agent2api", [
+            "deepseek-v4.1-flash",
+            "deepseek-v4.1-flash/Today AI（国内站）",
+            "kimi-k3.2-flash",
+            "kimi-k3.2-flash/WorkBuddy 国际版",
+            "solo-model",
+        ]) | {"api_url": "http://127.0.0.1:3065/v1"},
+        _nous_row(),
+    ]
+    ctx = _empty_ctx()
+    with _list_auth_returning(rows):
+        payload = build_models_payload(ctx)
+
+    proxy_row = next(r for r in payload["providers"] if r["slug"] == "agent2api")
+    assert proxy_row["models"] == [
+        "deepseek-v4.1-flash/Today AI（国内站）",
+        "kimi-k3.2-flash/WorkBuddy 国际版",
+        "solo-model",
+    ]
+    assert proxy_row["total_models"] == 3
+
+
 def test_flat_namespace_reseller_keeps_first_party_models_overlapping_user_proxy():
     """opencode-go / opencode-zen are flagged ``is_aggregator=True`` (their
     flat ``/v1/models`` returns bare IDs the model-switch resolver searches),

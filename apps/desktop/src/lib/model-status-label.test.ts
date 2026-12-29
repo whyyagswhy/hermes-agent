@@ -15,6 +15,21 @@ describe('model-status-label', () => {
     expect(displayModelName('claude-fable-5-1')).toBe('Fable 5.1')
   })
 
+  it('renders a local gateway vendor suffix on the model head instead of the vendor', () => {
+    expect(modelDisplayParts('deepseek-v4.1-flash-official/腾讯 Marvis')).toEqual({
+      name: 'DeepSeek V4.1 Flash Official',
+      tag: '腾讯 Marvis'
+    })
+    expect(modelDisplayParts('kimi-k3.2-flash/WorkBuddy 国际版')).toEqual({
+      name: 'Kimi K3.2',
+      tag: 'Flash WorkBuddy 国际版'
+    })
+    expect(formatModelPillLabel('deepseek-v4.1-flash-official/腾讯 Marvis')).toBe('DeepSeek V4.1 Flash Official')
+    // provider/model ids keep their original split.
+    expect(displayModelName('anthropic/claude-opus-4-6')).toBe('Opus 4.6')
+    expect(displayModelName('openrouter/auto')).toBe('Auto')
+  })
+
   it('renders the Anthropic 1M-context route suffix as a tag, never raw brackets', () => {
     expect(modelDisplayParts('claude-sonnet-5[1m]')).toEqual({ name: 'Sonnet 5', tag: '1M' })
     expect(modelDisplayParts('claude-fable-5-1[1m]')).toEqual({ name: 'Fable 5.1', tag: '1M' })

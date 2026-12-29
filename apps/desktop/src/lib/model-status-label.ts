@@ -68,9 +68,40 @@ export function providerDisplayName(provider: string): string {
   return PROVIDER_DISPLAY_NAMES[normalized] ?? provider.trim()
 }
 
+/** Local gateways ship `<model>/<vendor display name>` ids (e.g. a CJK vendor with spaces),
+ *  the reverse of the `provider/model` convention. Recognise a display-name tail so the
+ *  model head stays the base name instead of collapsing to the vendor. */
+function splitVendorSuffix(model: string): { base: string; vendor: string } | null {
+  const trimmed = model.trim()
+  const slash = trimmed.lastIndexOf('/')
+
+  if (slash <= 0 || slash === trimmed.length - 1) {
+    return null
+  }
+
+  const base = trimmed.slice(0, slash)
+  const vendor = trimmed.slice(slash + 1).trim()
+
+  if (!base || !vendor || !/^[A-Za-z0-9][A-Za-z0-9._:-]*$/.test(base)) {
+    return null
+  }
+
+  if (!/[^\u0000-\u007f]/.test(vendor) && !/\s/.test(vendor)) {
+    return null
+  }
+
+  return { base, vendor }
+}
+
 /** Strip provider prefix and normalize for display. */
 export function modelBaseId(model: string): string {
   const trimmed = model.trim()
+  const vendorSuffix = splitVendorSuffix(trimmed)
+
+  if (vendorSuffix) {
+    return vendorSuffix.base
+  }
+
   const slash = trimmed.lastIndexOf('/')
 
   return slash >= 0 ? trimmed.slice(slash + 1) : trimmed
@@ -195,6 +226,7 @@ function splitTrailingTags(base: string): { base: string; variant: string; quant
 /** Split a model id into a clean display name plus an optional grayed variant
  *  tag, so distinct ids (e.g. `…-4.8` vs `…-4.8-fast`) don't collapse. */
 export function modelDisplayParts(model: string): { name: string; tag: string } {
+  const vendorSuffix = splitVendorSuffix(model)
   let { base, variant, quant } = splitTrailingTags(modelBaseId(model))
 
   const tags = [variant, quant].filter(Boolean)
@@ -211,6 +243,10 @@ export function modelDisplayParts(model: string): { name: string; tag: string } 
 
   // Drop a trailing date-pin (`…-20251101`) — snapshot noise, not a name.
   base = base.replace(/-\d{8}$/, '')
+
+  if (vendorSuffix) {
+    tags.push(vendorSuffix.vendor)
+  }
 
   return { name: prettifyBase(base) || model.trim() || 'No model', tag: tags.join(' ') }
 }
