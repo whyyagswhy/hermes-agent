@@ -229,9 +229,20 @@ async def authorize_prepared(runner: Any, source: Any, check: Optional[Any] = No
 @contextlib.asynccontextmanager
 async def prepared_profile_runtime_scope(profile_home: Path):
     """``gateway.run._async_profile_runtime_scope``: bind *profile_home*'s scope with its secrets and
-    terminal policy read off the loop, and record them for the body."""
-    from gateway.run import _profile_runtime_scope
-    secrets, terminal, generation = await prepare_profile_scope(profile_home)
+    terminal policy read off the loop, and record them for the body. A concurrent config or ``.env``
+    write (for any profile) can move the process-wide scope generation while we read: bind the newest
+    snapshot off the loop without caching it, so the turn proceeds instead of failing."""
+    from gateway.run import _load_profile_secret_scope, _profile_runtime_scope
+    from gateway.run_profile_scope import prepare_profile_runtime_scope
+    try:
+        secrets, terminal, generation = await prepare_profile_scope(profile_home)
+    except _ScopeInvalidatedError:
+        logger.debug("Scope preparation for %s was invalidated; binding uncached off-loop", profile_home, exc_info=True)
+        secrets, terminal = await asyncio.to_thread(
+            prepare_profile_runtime_scope, Path(profile_home), _load_profile_secret_scope, _profile_runtime_scope)
+        with _profile_runtime_scope(Path(profile_home), secrets, prepared_terminal_scope=terminal):
+            yield
+        return
     with _profile_runtime_scope(Path(profile_home), secrets, prepared_terminal_scope=terminal), \
             remember_prepared(profile_home, (secrets, terminal), generation):
         yield

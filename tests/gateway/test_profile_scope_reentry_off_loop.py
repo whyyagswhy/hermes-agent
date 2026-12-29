@@ -242,3 +242,33 @@ async def test_line_button_tap_reads_no_profile_file_on_the_loop(profile_home, m
 
     bot._client.reply.assert_awaited_once()
     assert opens == [], f"the event loop read the profile's files: {opens}"
+
+
+@pytest.mark.asyncio
+async def test_scope_invalidated_by_unrelated_config_write_still_binds_off_loop(profile_home, tmp_path, monkeypatch):
+    """A concurrent config write moves the process-wide scope generation. Preparing the turn's
+    profile scope must still succeed off the loop and must not cache the invalidated snapshot."""
+    from gateway import profile_scope_prefetch as prefetch
+    from gateway import run_profile_scope
+    from hermes_cli.config_backend import write_config_key
+
+    other = tmp_path / "profiles" / "other"
+    other.mkdir(parents=True)
+    (other / "config.yaml").write_text("terminal:\n  backend: local\n", encoding="utf-8")
+
+    real_prepare = run_profile_scope.prepare_profile_runtime_scope
+    writes = [0]
+
+    def prepare_while_other_profile_writes(*args, **kwargs):
+        writes[0] += 1
+        write_config_key(other / "config.yaml", "display.skin", f"skin-{writes[0]}")
+        return real_prepare(*args, **kwargs)
+
+    monkeypatch.setattr(run_profile_scope, "prepare_profile_runtime_scope", prepare_while_other_profile_writes)
+
+    async with _async_profile_runtime_scope(profile_home):
+        with _profile_runtime_scope(profile_home):
+            assert get_secret("PROBE_TOKEN") == "coder-secret"
+
+    assert writes[0] >= 2
+    assert prefetch._last_prepared(profile_home) is None, "the invalidated preparation was cached"
