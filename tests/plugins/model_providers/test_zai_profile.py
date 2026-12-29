@@ -229,3 +229,34 @@ class TestZaiFullKwargsIntegration:
         expected = None if thinking is None else (
             {"type": thinking, "clear_thinking": False} if thinking == "enabled" else {"type": thinking})
         assert kwargs.get("extra_body", {}).get("thinking") == expected
+
+
+class TestZaiGLM5OutputCap:
+    """GLM-5.2+ accept up to 128K output tokens (issue #177354); without a profile cap Z.AI's
+    lower server default truncates long reasoning + tool turns."""
+
+    @pytest.mark.parametrize(
+        "model",
+        ["glm-5.4", "glm-5.3", "glm-5.2", "z-ai/glm-5.4", "glm-5p2", "glm-5-3", "GLM-5.4"],
+    )
+    def test_glm5_models_supply_their_output_cap(self, zai_profile, model):
+        assert zai_profile.get_max_tokens(model) == 131072
+
+    @pytest.mark.parametrize("model", ["glm-5.1", "glm-5", "glm-4.7", "glm-4-9b", "", None])
+    def test_models_without_the_128k_cap_keep_the_inherited_default(self, zai_profile, model):
+        assert zai_profile.get_max_tokens(model) is None
+
+    def test_transport_sends_the_cap(self, zai_profile):
+        from agent.transports.chat_completions import ChatCompletionsTransport
+
+        kwargs = ChatCompletionsTransport().build_kwargs(
+            model="glm-5.4",
+            messages=[{"role": "user", "content": "ping"}],
+            tools=None,
+            provider_profile=zai_profile,
+            reasoning_config=None,
+            base_url="https://api.z.ai/api/paas/v4",
+            provider_name="zai",
+            max_tokens_param_fn=lambda value: {"max_tokens": value},
+        )
+        assert kwargs.get("max_tokens") == 131072

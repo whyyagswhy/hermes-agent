@@ -9066,6 +9066,7 @@
      "type": "enabled"
     }
    },
+   "max_tokens": 131072,
    "messages": [
     {
      "content": "You are a test agent.",
@@ -9130,6 +9131,7 @@
      "type": "enabled"
     }
    },
+   "max_tokens": 131072,
    "messages": [
     {
      "content": "You are a test agent.",
@@ -9194,6 +9196,7 @@
      "type": "enabled"
     }
    },
+   "max_tokens": 131072,
    "messages": [
     {
      "content": "You are a test agent.",
@@ -9259,6 +9262,7 @@
      "type": "enabled"
     }
    },
+   "max_tokens": 131072,
    "messages": [
     {
      "content": "You are a test agent.",
@@ -9322,6 +9326,7 @@
      "type": "enabled"
     }
    },
+   "max_tokens": 131072,
    "messages": [
     {
      "content": "You are a test agent.",
@@ -9381,6 +9386,7 @@
   },
   "provider": "zai",
   "unset": {
+   "max_tokens": 131072,
    "messages": [
     {
      "content": "You are a test agent.",
@@ -9444,6 +9450,7 @@
      "type": "enabled"
     }
    },
+   "max_tokens": 131072,
    "messages": [
     {
      "content": "You are a test agent.",

@@ -12035,6 +12035,7 @@
      "type": "enabled"
     }
    },
+   "max_tokens": 131072,
    "messages": [
     {
      "content": "You are a test agent.",
@@ -12099,6 +12100,7 @@
      "type": "disabled"
     }
    },
+   "max_tokens": 131072,
    "messages": [
     {
      "content": "You are a test agent.",
@@ -12156,6 +12158,7 @@
    ]
   },
   "unset": {
+   "max_tokens": 131072,
    "messages": [
     {
      "content": "You are a test agent.",

@@ -12,6 +12,9 @@ from providers import register_provider
 from providers.base import ProviderProfile
 
 _GLM_VERSION_RE = re.compile(r"^glm-(\d+)(?:\.(\d+))?")
+_GLM_ANYWHERE_VERSION_RE = re.compile(r"glm[-_]?(\d+)(?:[.\-p](\d+))?")
+# GLM-5.2+ accept up to 128K output tokens (Z.AI docs: max_tokens 1..131072).
+_GLM_5_MAX_OUTPUT_TOKENS = 131072
 # Alias spellings seen on relays (Fireworks ``glm-5p2``, ``zai-org-glm-5-2``…).
 _GLM_5_3_TOKENS = ("glm-5.3", "glm-5-3", "glm-5p3")
 _GLM_5_2_TOKENS = ("glm-5.2", "glm-5-2", "glm-5p2") + _GLM_5_3_TOKENS
@@ -26,6 +29,14 @@ def _model_supports_thinking(model: str | None) -> bool:
 def _has_token(model: str | None, tokens: tuple[str, ...]) -> bool:
     m = (model or "").strip().lower()
     return any(token in m for token in tokens)
+
+
+def _glm_version(model: str | None) -> tuple[int, int] | None:
+    """(major, minor) for any GLM model name, including relay spellings with a prefix."""
+    match = _GLM_ANYWHERE_VERSION_RE.search((model or "").strip().lower())
+    if not match:
+        return None
+    return int(match.group(1)), int(match.group(2) or 0)
 
 
 def _glm_5_2_reasoning_effort(reasoning_config: dict | None, *, model: str | None = None) -> str | None:
@@ -44,6 +55,12 @@ def _glm_5_2_reasoning_effort(reasoning_config: dict | None, *, model: str | Non
 
 class ZaiProfile(ProviderProfile):
     """Z.AI / GLM — extra_body.thinking on/off + GLM-5.2 reasoning_effort."""
+
+    def get_max_tokens(self, model: str | None) -> int | None:
+        version = _glm_version(model)
+        if version is not None and version >= (5, 2):
+            return _GLM_5_MAX_OUTPUT_TOKENS
+        return self.default_max_tokens
 
     def runtime_base_url(self, *, api_key: str, default: str, env_url: str) -> str:
         if env_url or not api_key:
