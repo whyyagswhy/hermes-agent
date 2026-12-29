@@ -183,6 +183,31 @@ it('downloads a profile archive via authenticated POST without putting tokens in
   }
 })
 
+it('decodes an RFC 5987 extended filename with a language tag during archive download', async () => {
+  const fetchMock = vi.fn<typeof fetch>(
+    async () =>
+      new Response(new Uint8Array([0x1f, 0x8b]), {
+        headers: {
+          'content-disposition': "attachment; filename*=UTF-8'en'resum%C3%A9.tar.gz",
+          'content-type': 'application/gzip'
+        },
+        status: 200
+      })
+  )
+  vi.stubGlobal('fetch', fetchMock)
+  vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:http://localhost/archive-lang')
+  vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined)
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined)
+
+  try {
+    expect(installBrowserDesktopBridge()).toBe(true)
+    const result = await window.hermesDesktop.profile.downloadArchive!('work')
+    expect(result).toEqual({ filename: 'resumé.tar.gz' })
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
 it('uses same-origin cookie auth on gated hosts and routes relayed profile downloads through /api/relay/<id>', async () => {
   clearWebappSession()
   bootstrap.__HERMES_AUTH_REQUIRED__ = true
