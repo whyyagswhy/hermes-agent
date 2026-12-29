@@ -210,6 +210,40 @@ export function shouldLatchSshAuthFailure(context: RemoteBootRetryContext): bool
 }
 
 /**
+ * Whether a latched boot failure should be released when the system wakes.
+ *
+ * A reconnect attempted during a macOS DarkWake can fail `Permission denied`
+ * while the login keychain is unavailable, and the SSH auth latch then
+ * outlives the full wake: every reconnect rethrows the stale failure until
+ * the app restarts (#179166). Releasing that latch on resume lets the wake
+ * reconnect re-dial SSH; a genuinely rejected key simply re-latches. The
+ * host-key, local-ssh-client, and remote-reauth latches stay held because a
+ * wake cannot fix them.
+ */
+export function shouldReleaseLatchedFailureOnWake(latched: Error | null | undefined): boolean {
+  return isSshAuthFailedBootFailure(latched)
+}
+
+/**
+ * Clear the latched SSH auth failure (if that is what is latched) after a
+ * system wake so the renderer's wake reconnect may re-dial SSH.
+ */
+export function releaseSshAuthLatchOnWake(
+  latched: Error | null | undefined,
+  clear: () => void,
+  log?: (message: string) => void
+): boolean {
+  if (!shouldReleaseLatchedFailureOnWake(latched)) {
+    return false
+  }
+
+  clear()
+  log?.('[gateway] released the SSH auth latch after system wake; reconnect may re-dial')
+
+  return true
+}
+
+/**
  * Whether a failed remote boot should latch (into `backendStartFailure`)
  * because the host key changed. Same rationale as the reauth latch: the
  * failure cannot self-heal, and an unlatched terminal failure makes every

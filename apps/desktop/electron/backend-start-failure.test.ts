@@ -9,12 +9,14 @@ import {
   isRetryableRemoteBootFailure,
   isSshAuthFailedBootFailure,
   isSshClientFailedBootFailure,
+  releaseSshAuthLatchOnWake,
   shouldHoldBootProgressForReauth,
   shouldLatchBackendStartFailure,
   shouldLatchHostKeyChangedFailure,
   shouldLatchRemoteReauthFailure,
   shouldLatchSshAuthFailure,
   shouldLatchSshClientFailure,
+  shouldReleaseLatchedFailureOnWake,
   sshClientFailedError
 } from './backend-start-failure'
 import { SSH_ERROR, SshConnection } from './ssh-connection'
@@ -178,6 +180,44 @@ test('FIX #72698: a rejected SSH key latches the boot failure and is never auto-
   assert.equal(shouldLatchSshAuthFailure({ attemptedRemote: false, isReauth: false, isSshAuthFailed: true }), false)
   // A remote lifecycle's filesystem "Permission denied" is not a credential rejection.
   assert.equal(isSshAuthFailedBootFailure(new Error('mkdir: /opt/hermes: Permission denied')), false)
+})
+
+test('FIX #179166: a latched SSH auth failure is released after system wake so reconnect can re-dial', () => {
+  // A reconnect during a macOS DarkWake can fail with Permission denied while
+  // the login keychain is unavailable. The latch must not outlive the full
+  // wake. Other terminal latches (host-key changes, rejected HTTP sessions,
+  // a broken local ssh binary) stay latched until their recovery path.
+  const authFailed = new SshConnection({ host: '127.0.0.1', user: 'me' }, {})._fail(
+    'me@127.0.0.1: Permission denied (publickey,password,keyboard-interactive).'
+  )
+
+  assert.equal(shouldReleaseLatchedFailureOnWake(authFailed), true)
+  assert.equal(shouldReleaseLatchedFailureOnWake(new Error(authFailed.message)), true)
+
+  const hostKeyChanged = Object.assign(new Error('REMOTE HOST IDENTIFICATION HAS CHANGED!'), {
+    kind: 'host-key-changed'
+  })
+  assert.equal(shouldReleaseLatchedFailureOnWake(hostKeyChanged), false)
+  assert.equal(shouldReleaseLatchedFailureOnWake(new Error('Your remote gateway session has expired. Sign in again.')), false)
+  assert.equal(shouldReleaseLatchedFailureOnWake(sshClientFailedError('ssh', new Error('boom'), 'darwin')), false)
+  assert.equal(shouldReleaseLatchedFailureOnWake(new Error('ssh: connect to host 127.0.0.1 port 22: Connection refused')), false)
+  assert.equal(shouldReleaseLatchedFailureOnWake(null), false)
+  assert.equal(shouldReleaseLatchedFailureOnWake(undefined), false)
+
+  // The wake handler clears only the SSH auth latch and says why.
+  let latched: Error | null = authFailed
+  const logs: string[] = []
+  const clear = () => {
+    latched = null
+  }
+
+  assert.equal(releaseSshAuthLatchOnWake(latched, clear, message => logs.push(message)), true)
+  assert.equal(latched, null)
+  assert.match(logs[0], /released the SSH auth latch/)
+
+  latched = hostKeyChanged
+  assert.equal(releaseSshAuthLatchOnWake(latched, clear, message => logs.push(message)), false)
+  assert.equal(latched, hostKeyChanged)
 })
 
 test('FIX #171516: a connect-stage permission denial stays retryable, never latches auth failure', () => {

@@ -103,6 +103,7 @@ import {
   isSavedStateRefusedBoot,
   isSshAuthFailedBootFailure,
   isSshClientFailedBootFailure,
+  releaseSshAuthLatchOnWake,
   shouldHoldBootProgressForReauth,
   shouldLatchBackendStartFailure,
   shouldLatchHostKeyChangedFailure,
@@ -5755,6 +5756,8 @@ function registerPowerResumeListeners() {
   try {
     // 'resume' covers sleep/wake; 'unlock-screen' covers lock/unlock without a
     // full suspend. Either can drop an idle socket.
+    powerMonitor.on('resume', () => releaseSshAuthLatchOnWake(backendStartFailure, () => { backendStartFailure = null }, rememberLog))
+    powerMonitor.on('unlock-screen', () => releaseSshAuthLatchOnWake(backendStartFailure, () => { backendStartFailure = null }, rememberLog))
     powerMonitor.on('resume', sendPowerResume)
     powerMonitor.on('suspend', () => keepAwake.noteSuspend(powerMonitor.getSystemIdleTime()))
     powerMonitor.on('resume', () => keepAwake.noteResume())
@@ -10771,10 +10774,7 @@ async function startHermes(requestedProfile?: string, inheritsPrimary = false, m
       backendStartFailure = error instanceof Error ? error : new Error(message)
     }
 
-    // Rejected SSH credentials are just as terminal (#72698): BatchMode ssh
-    // keeps failing until the user loads the key or edits the connection, and
-    // an unlatched failure lets every api call re-drive boot and hide the
-    // overlay out from under its Gateway settings button.
+    // SSH auth failures latch (#72698) until reset/repair/apply-config or a system wake (#179166).
     if (shouldLatchSshAuthFailure({ attemptedRemote, isReauth: false, isSshAuthFailed: sshAuthFailed })) {
       backendStartFailure = error instanceof Error ? error : new Error(message)
     }
