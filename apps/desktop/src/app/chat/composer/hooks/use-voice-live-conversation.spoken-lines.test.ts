@@ -510,5 +510,40 @@ describe('Review: a filed exchange never drops request words', () => {
 
     expect(onSubmit.mock.calls.map(call => call[0])).toEqual(['Look up the weather in Tokyo right now'])
   })
+
+  it('a streamed sentence is spoken without the delegation id until the turn settles', async () => {
+    const show = vi.fn()
+    const { handlers, hook, session, turn, wait } = await liveCall(() => show)
+
+    act(() => {
+      void handlers.onDelegation('d1', REQUEST)
+    })
+    hook.rerender({ busy: true })
+    await wait(1_000)
+
+    // Hermes is still working: its first sentence is handed over as progress commentary, so the
+    // voice keeps the task open instead of treating it as the delegation's result.
+    turn.reply = {
+      bubbles: [{ correction: 0, id: 'a1', text: 'The webhook endpoint works. And the' }],
+      corrections: 0,
+      id: 'a1',
+      pending: true,
+      text: 'The webhook endpoint works. And the'
+    }
+    await wait(2_000)
+    expect(session.speak).toHaveBeenCalledWith(null, 'The webhook endpoint works.')
+
+    // The turn settles: the result closes the task under its delegation id.
+    turn.reply = {
+      bubbles: [{ correction: 0, id: 'a1', text: 'The webhook endpoint works. The Christmas tree is off.' }],
+      corrections: 0,
+      id: 'a1',
+      pending: false,
+      text: 'The webhook endpoint works. The Christmas tree is off.'
+    }
+    hook.rerender({ busy: false })
+    await wait(4_000)
+    expect(session.speak).toHaveBeenCalledWith('d1', 'The Christmas tree is off.')
+  })
 })
 

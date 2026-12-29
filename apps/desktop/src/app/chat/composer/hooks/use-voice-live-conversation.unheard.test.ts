@@ -139,13 +139,13 @@ it('a finished answer the voice never started reading is offered once more, and 
   act(() => handlers.onSpeakingChange?.(false))
   reply = voiceReply(true, ['a2', 'Yes. It is open. Yes. Doors at nine. More'])
   await wait(400)
-  act(() => handlers.onSpeechUnheard?.(idOf(session.speak, 'It is open. Yes. Doors at nine.'), 'd2', 'It is open. Yes. Doors at nine.'))
+  act(() => handlers.onSpeechUnheard?.(idOf(session.speak, 'It is open. Yes. Doors at nine.'), null, 'It is open. Yes. Doors at nine.'))
   await wait(2_000)
 
-  expect(session.speak.mock.calls.filter(([id]) => id === 'd2')).toEqual([
-    ['d2', 'Yes.'],
-    ['d2', 'It is open. Yes. Doors at nine.'],
-    ['d2', 'It is open. Yes. Doors at nine.']
+  expect(session.speak.mock.calls.slice(-3)).toEqual([
+    [null, 'Yes.'],
+    [null, 'It is open. Yes. Doors at nine.'],
+    [null, 'It is open. Yes. Doors at nine.']
   ])
 
   // A hand-off queued behind the reading being voiced: the voice's words for that reading do not
@@ -162,13 +162,13 @@ it('a finished answer the voice never started reading is offered once more, and 
   reply = voiceReply(true, ['a3', 'First sentence. Second sentence. Third'])
   await wait(400)
   act(() => handlers.onTranscript?.({ endMs: 8, speaker: 'assistant', startMs: 7, text: ' sentence.' }))
-  act(() => handlers.onSpeechUnheard?.(idOf(session.speak, 'Second sentence.'), 'd3', 'Second sentence.'))
+  act(() => handlers.onSpeechUnheard?.(idOf(session.speak, 'Second sentence.'), null, 'Second sentence.'))
   await wait(2_000)
 
-  expect(session.speak.mock.calls.filter(([id]) => id === 'd3')).toEqual([
-    ['d3', 'First sentence.'],
-    ['d3', 'Second sentence.'],
-    ['d3', 'Second sentence.']
+  expect(session.speak.mock.calls.slice(-3)).toEqual([
+    [null, 'First sentence.'],
+    [null, 'Second sentence.'],
+    [null, 'Second sentence.']
   ])
 })
 
@@ -256,11 +256,11 @@ it('a retry waiting for quiet is dropped once the original reading starts late, 
   state.reply = voiceReply(true, ['a-50', 'Bern is 9 degrees. It'])
   await wait(400)
   act(() => {
-    handlers.onSpeechUnheard?.(idOf(session.speak, 'Bern is 9 degrees.'), 'd4', 'Bern is 9 degrees.')
+    handlers.onSpeechUnheard?.(idOf(session.speak, 'Bern is 9 degrees.'), null, 'Bern is 9 degrees.')
     handlers.onTranscript?.({ endMs: 53, speaker: 'assistant', startMs: 52, text: 'Bern is' })
   })
   await wait(2_000)
-  expect(said('d4')).toEqual([['d4', 'Bern is 9 degrees.']])
+  expect(session.speak.mock.calls.filter(([id]) => id === null)).toEqual([[null, 'Bern is 9 degrees.']])
 
   // A whitespace-only transcript fragment is no reading (the transport drops it too): settled or
   // still streaming, the timed-out hand-off still gets its retry.
@@ -281,11 +281,14 @@ it('a retry waiting for quiet is dropped once the original reading starts late, 
   state.reply = voiceReply(true, ['a-70', 'Riga is 4 degrees. It'])
   await wait(400)
   act(() => {
-    handlers.onSpeechUnheard?.(idOf(session.speak, 'Riga is 4 degrees.'), 'd6', 'Riga is 4 degrees.')
+    handlers.onSpeechUnheard?.(idOf(session.speak, 'Riga is 4 degrees.'), null, 'Riga is 4 degrees.')
     handlers.onTranscript?.({ endMs: 73, speaker: 'assistant', startMs: 72, text: ' ' })
   })
   await wait(2_000)
-  expect(said('d6')).toEqual([['d6', 'Riga is 4 degrees.'], ['d6', 'Riga is 4 degrees.']])
+  expect(session.speak.mock.calls.filter(([id]) => id === null).slice(-2)).toEqual([
+    [null, 'Riga is 4 degrees.'],
+    [null, 'Riga is 4 degrees.']
+  ])
 })
 
 it('every hand-off gets its own retry, and the next request hears of every sentence not heard', async () => {
@@ -311,18 +314,18 @@ it('every hand-off gets its own retry, and the next request hears of every sente
   await wait(3_000)
   state.reply = voiceReply(true, ['a-20', 'First sentence. Second'])
   await wait(400)
-  act(() => handlers.onSpeechUnheard?.(idOf(session.speak, 'First sentence.'), 'd2', 'First sentence.'))
+  act(() => handlers.onSpeechUnheard?.(idOf(session.speak, 'First sentence.'), null, 'First sentence.'))
   await wait(400)
   act(() => handlers.onSpeechHeard?.(idOf(session.speak, 'First sentence.')))
   state.reply = voiceReply(true, ['a-20', 'First sentence. Second sentence. Third'])
   await wait(400)
-  act(() => handlers.onSpeechUnheard?.(idOf(session.speak, 'Second sentence.'), 'd2', 'Second sentence.'))
+  act(() => handlers.onSpeechUnheard?.(idOf(session.speak, 'Second sentence.'), null, 'Second sentence.'))
   await wait(400)
-  expect(said('d2')).toEqual([
-    ['d2', 'First sentence.'],
-    ['d2', 'First sentence.'],
-    ['d2', 'Second sentence.'],
-    ['d2', 'Second sentence.']
+  expect(session.speak.mock.calls.filter(([id]) => id === null)).toEqual([
+    [null, 'First sentence.'],
+    [null, 'First sentence.'],
+    [null, 'Second sentence.'],
+    [null, 'Second sentence.']
   ])
 
   // The user asks something new before the rest was heard: the new request is told every sentence
@@ -339,7 +342,7 @@ it('every hand-off gets its own retry, and the next request hears of every sente
   const context = String(onSubmit.mock.calls.at(-1)?.[1])
   expect(context).toContain('Not heard yet')
   expect(context).toContain('"Second sentence. Third sentence. Fourth sentence. Last"')
-  expect(said('d2')).toHaveLength(5)
+  expect(session.speak.mock.calls.filter(([id]) => id === null)).toHaveLength(5)
 
   // The user presses Stop mid-answer: nothing more of it is said, and its unheard reading is not
   // retried (the chat's stopped bubble is not a finished answer).
@@ -351,13 +354,37 @@ it('every hand-off gets its own retry, and the next request hears of every sente
   await wait(3_000)
   state.reply = voiceReply(true, ['a-40', 'Task one is open. Task two'])
   await wait(400)
-  expect(said('d4')).toEqual([['d4', 'Task one is open.']])
+  expect(session.speak.mock.calls.filter(([id]) => id === null).slice(-1)).toEqual([[null, 'Task one is open.']])
   state.reply = { ...voiceReply(false, ['a-40', 'Task one is open. Task two is done. Task']), stopped: true }
   hook.rerender({ busy: false })
   await wait(400)
-  act(() => handlers.onSpeechUnheard?.(idOf(session.speak, 'Task one is open.'), 'd4', 'Task one is open.'))
+  act(() => handlers.onSpeechUnheard?.(idOf(session.speak, 'Task one is open.'), null, 'Task one is open.'))
   await wait(4_000)
-  expect(said('d4')).toEqual([['d4', 'Task one is open.']])
+  expect(session.speak.mock.calls.filter(([id]) => id === null).slice(-1)).toEqual([[null, 'Task one is open.']])
+})
+
+it('a progress hand-off that times out after the turn settled is retried without a delegation id', async () => {
+  const { handlers, hook, session, state, wait } = await mountCall()
+  act(() => {
+    void handlers.onDelegation('d1', [{ endMs: 1, speaker: 'user', startMs: 0, text: 'check the build' }])
+  })
+  hook.rerender({ busy: true })
+  await wait(3_000)
+  state.reply = voiceReply(true, ['a-1', 'The build passed. The release'])
+  await wait(400)
+  const progressId = idOf(session.speak, 'The build passed.')
+  state.reply = voiceReply(false, ['a-1', 'The build passed. The release is ready.'])
+  hook.rerender({ busy: false })
+  await wait(3_000)
+
+  expect(session.speak.mock.calls.filter(([id]) => id === null)).toEqual([[null, 'The build passed.']])
+
+  act(() => handlers.onSpeechUnheard?.(progressId, null, 'The build passed.'))
+  await wait(2_000)
+  expect(session.speak.mock.calls.filter(([id]) => id === null)).toEqual([
+    [null, 'The build passed.'],
+    [null, 'The build passed.']
+  ])
 })
 
 it('a finished answer of several paragraphs ending without punctuation is handed over once, whole', async () => {

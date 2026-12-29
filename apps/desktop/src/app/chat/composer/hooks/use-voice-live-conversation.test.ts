@@ -1327,14 +1327,15 @@ describe('Live voice while Hermes works', () => {
     expect(String(onSubmit.mock.calls.at(-1)?.[1])).not.toContain('never spoken')
   })
 
-  /** Every sentence the voice was handed, in order (speak chunks split back into sentences). */
+  /** Every sentence the voice was handed, in order (speak chunks split back into sentences).
+   *  Progress commentary is id-less; only the closing hand-off carries the delegation. */
   const spokenSentences = (speak: ReturnType<typeof vi.fn>, delegationId: string) =>
     speak.mock.calls
-      .filter(([id]) => id === delegationId)
+      .filter(([id]) => id === delegationId || id === null)
       .flatMap(([, text]) => String(text).split(/(?<=[.!?])\s+/))
       .map(sentence => sentence.trim())
 
-  it('after a steer, every sentence of the redirected answer is spoken exactly once, under the same delegation', async () => {
+  it('after a steer, every sentence of the redirected answer is spoken exactly once, closing under the same delegation', async () => {
     const onSteer = vi.fn(async () => true)
     let reply: null | VoiceReply = null
     const hook = renderHook(({ busy }) =>

@@ -1274,11 +1274,14 @@ export function useVoiceLiveConversation({
       onSpeechUnheard: whileCurrent((ids, delegationId) => {
         const retryable = handOffs.unheard(ids)
 
-        if (!retryable.length || !delegationId) {
+        if (!retryable.length) {
           return
         }
 
-        if (delegationRef.current === delegationId) {
+        const own = delegationRef.current
+        // Its own running reply: un-mark the unheard sentences so it hands them over again in order.
+        // Progress commentary carries no delegation id (null); the reply still drives its own id.
+        if (delegationId === null ? own !== null : own === delegationId) {
           retryable.forEach(record => (record.unmarked = true))
           ledger.unmark(retryable.flatMap(record => record.sentences))
           resultFlowingRef.current = false
@@ -1286,7 +1289,7 @@ export function useVoiceLiveConversation({
           return
         }
 
-        if (delegationRef.current !== null || handOffs.retrying) {
+        if (own !== null || handOffs.retrying) {
           return
         }
 
@@ -1493,7 +1496,9 @@ export function useVoiceLiveConversation({
       const mayRelease = resultFlowingRef.current ? !floorRef.current.userTalking(now) : floorRef.current.free(now)
 
       if (unsaid.length > 0 && mayRelease) {
-        handOffs.handOver(unsaid, content => session.speak(delegationId, content))
+        // Progress commentary carries no delegation id: an id-bearing hand-off is the task's
+        // result, so only the final reply's sentences may close the task.
+        handOffs.handOver(unsaid, content => session.speak(final ? delegationId : null, content))
         ledger.mark(unsaid)
         handOffs.userSpoke = false
         resultFlowingRef.current = true
