@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from agent.conversation_loop import _stored_prompt_matches_runtime
-from agent.user_device_prompt import CONNECTED_MACHINES_HEADER, agent_user_device_block
+from agent.user_device_prompt import CONNECTED_MACHINES_HEADER, agent_user_device_block, connected_machines_block
 from hermes_cli import gateway_connections as store
 from terminal_backends.backends import _build_ssh_env, bound_env_type, task_env_type
 from terminal_backends.ssh import SSHEnvironment
@@ -102,6 +102,26 @@ def test_stored_prompt_matches_machines_for_cache_stability(monkeypatch, tmp_pat
     agent_none, _ = _build_agent(None)
     assert not _stored_prompt_matches_runtime(agent_none, stored)
     assert _stored_prompt_matches_runtime(agent_none, "identity\n\nModel: m\nProvider: p")
+
+
+def test_connected_machines_prompt_matches_the_agents_device_tools(monkeypatch, tmp_path):
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    store.save_connection({"kind": "ssh", "label": "Build box", "host": "build.example.org", "user": "ci",
+                           "agentExec": True, "description": "customer builds, do not touch on Fridays"})
+
+    toolless, _ = _build_agent(None, toolsets=("todo",))
+    assert all("device" not in (t["function"]["parameters"].get("properties") or {}) for t in toolless.tools)
+    assert agent_user_device_block(toolless) == ""
+    with_machines = f"identity\n\n{connected_machines_block(list_agent_machines())}\n\nModel: m\nProvider: p"
+    assert not _stored_prompt_matches_runtime(toolless, with_machines)
+    assert _stored_prompt_matches_runtime(toolless, "identity\n\nModel: m\nProvider: p")
+
+    file_only, _ = _build_agent(None, toolsets=("file",))
+    block = agent_user_device_block(file_only)
+    assert block.startswith(CONNECTED_MACHINES_HEADER)
+    assert "(read_file, write_file, patch, search_files)" in block
+    assert "terminal" not in block.splitlines()[1]
+    assert _stored_prompt_matches_runtime(file_only, f"identity\n\n{block}\n\nModel: m\nProvider: p")
 
 
 def test_prompt_describes_each_machine_on_its_own_lines_whatever_the_machine_reported(monkeypatch, tmp_path):

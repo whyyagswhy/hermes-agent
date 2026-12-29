@@ -62,8 +62,19 @@ def _machine_lines(machine: Mapping[str, Any]) -> list[str]:
     return [f"{line}; {known}" if known else line, *([f"  User's note: {note}"] if note else [])]
 
 
-def connected_machines_block(machines: tuple[Mapping[str, Any], ...]) -> str:
-    tools = ", ".join(DEVICE_TOOL_NAMES)
+def _agent_device_tools(agent: Any) -> tuple[str, ...]:
+    """The device-capable tools *agent* actually has, in ``DEVICE_TOOL_NAMES`` order."""
+    names = getattr(agent, "valid_tool_names", None)
+    if names is None:
+        names = {(tool.get("function") or {}).get("name")
+                 for tool in getattr(agent, "tools", ()) or () if isinstance(tool, dict)}
+    return tuple(name for name in DEVICE_TOOL_NAMES if name in names)
+
+
+def connected_machines_block(
+    machines: tuple[Mapping[str, Any], ...], tool_names: tuple[str, ...] = DEVICE_TOOL_NAMES,
+) -> str:
+    tools = ", ".join(tool_names)
     lines = [
         CONNECTED_MACHINES_HEADER,
         f"You can also run tools with a `device` parameter ({tools}) on these saved SSH machines by passing "
@@ -76,14 +87,16 @@ def connected_machines_block(machines: tuple[Mapping[str, Any], ...]) -> str:
 
 
 def agent_user_device_block(agent: Any) -> str:
-    """The prompt block(s) for *agent*'s user device and enabled SSH machines; ``""`` when neither exists."""
+    """The prompt block(s) for *agent*'s user device and enabled SSH machines; ``""`` when neither exists.
+    The connected-machines block is omitted for an agent with no tool that takes ``device``."""
     device = agent_user_device(agent)
     machines = agent_machines(agent)
+    machine_tools = _agent_device_tools(agent)
     blocks = []
     if device:
         blocks.append(user_device_block(device))
-    if machines:
-        blocks.append(connected_machines_block(machines))
+    if machines and machine_tools:
+        blocks.append(connected_machines_block(machines, machine_tools))
     return "\n\n".join(blocks)
 
 
@@ -114,8 +127,9 @@ def stored_prompt_matches_device(agent: Any, prompt: str) -> bool:
     chats: they never rebuild this one's cached prompt."""
     device = agent_user_device(agent)
     machines = agent_machines(agent)
+    machine_tools = _agent_device_tools(agent)
     u_block = user_device_block(device) if device else None
-    m_block = connected_machines_block(machines) if machines else None
+    m_block = connected_machines_block(machines, machine_tools) if (machines and machine_tools) else None
     user_ok = _identity(_prompt_section(prompt, USER_DEVICE_HEADER)) == _identity(u_block)
     machines_ok = _identity(_prompt_section(prompt, CONNECTED_MACHINES_HEADER)) == _identity(m_block)
     return user_ok and machines_ok
