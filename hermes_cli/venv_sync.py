@@ -717,7 +717,7 @@ def prepare_launch(project_root: Path, argv: list[str]) -> Path | None:
 
     import pm
     from hermes_cli._launchers import resolve_store_python
-    from hermes_cli.update_lock import UpdateLock, read_live_update
+    from hermes_cli.update_lock import UpdateLock, read_live_update, update_in_progress
 
     current = _launch_venv_is_current(root)
     from pm.environments import owning_home_root
@@ -779,9 +779,11 @@ def prepare_launch(project_root: Path, argv: list[str]) -> Path | None:
     if not current or not same:
         publish_launchers(root)
         return _relaunch_target(root, python, same=same)
-    if owed_to_cli:
+    if owed_to_cli and not update_in_progress(install_root=root):
         # Left owed, not dropped: say so (once, in the process that boots) where an
-        # operator of the unit will read it.
+        # operator of the unit will read it. While the update still owns the install
+        # (a gateway it restarted mid-tail), the obligation is the updater's, not an
+        # unfinished repair.
         print("hermes: a source update is unfinished; run `hermes update` from a shell to finish it",
               file=sys.stderr, flush=True)
     return None

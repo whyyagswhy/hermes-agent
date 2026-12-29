@@ -554,6 +554,38 @@ def test_supervised_launch_leaves_a_pending_tail_to_the_cli(
         assert not pending.is_file()
 
 
+def test_supervised_launch_booting_mid_update_does_not_report_unfinished_tail(
+    tmp_path, monkeypatch, capsys, completion_tail
+):
+    """A gateway the update flow restarts mid-tail is not owed a completion (#177400).
+
+    The update keeps its marker live and holds the checkout lock while the tail builds
+    products. A supervised child booting then must not tell the operator a source update
+    is unfinished while the update that owns it is still running.
+    """
+    import time
+    import pm
+    from hermes_cli import _launchers
+    from hermes_cli.update_lock import update_marker_path
+
+    root = _self_checkout(tmp_path, monkeypatch)
+    pending = venv_sync.completion_pending_path(root)
+    pending.parent.mkdir(parents=True)
+    pending.write_text("owed\n")
+    monkeypatch.setattr(pm, "venv_is_current", lambda **kw: True)
+    monkeypatch.setattr(_launchers, "resolve_store_python", lambda _, **__: Path(sys.executable))
+    monkeypatch.setenv("HERMES_SUPERVISED_CHILD", "1")
+    marker = update_marker_path()
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text(f"{os.getppid()}\n{int(time.time())}\n")
+
+    assert venv_sync.prepare_launch(root, ["gateway", "run"]) is None
+    assert completion_tail == []
+    assert pending.is_file()
+    out, err = capsys.readouterr()
+    assert out == "" and "unfinished" not in err
+
+
 def test_supervised_launch_with_stale_dependencies_still_syncs(
     tmp_path, monkeypatch, completion_tail
 ):
