@@ -453,8 +453,14 @@ def _worker_copy(compressor: Any) -> Any:
 
 
 def _blocked_for_platform(agent: Any, origin: str) -> bool:
-    """A turn-end pass in a session that ends with its turn (a cron run, a delegated child, a one-shot) is never
-    used."""
+    """A session that ends with its turn (a cron run, a delegated child, a one-shot, a kanban worker) uses no
+    prepared pass. A kanban worker's turn is its last chance, so it is exempt at every origin: a background
+    pass holding the compression lock at a tool batch makes the turn end on the soft ``compression_deferred``
+    result, which the worker exits as a crash."""
+    from agent.session_source import session_source_for
+
+    if session_source_for(agent.platform) == "kanban":
+        return True
     if origin != "turn-end":
         return False
     if agent.platform in ("cron", "subagent") or agent._delegate_depth > 0:

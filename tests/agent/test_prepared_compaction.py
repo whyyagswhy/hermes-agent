@@ -222,6 +222,18 @@ def test_turn_end_pass_skipped_where_the_session_ends_with_the_turn(agent_attrs)
     thread.join(5.0)
 
 
+def test_kanban_worker_starts_no_prepared_pass_at_any_origin(monkeypatch):
+    monkeypatch.setenv("HERMES_SESSION_SOURCE", "kanban")
+    for origin in ("turn-end", "tool-batch", "test"):
+        cc = _compressor()
+        thread = pc.maybe_prepare(_agent(cc), _messages(30), origin=origin)
+        if thread is not None:
+            thread.join(5.0)
+        assert thread is None, origin
+        assert cc.calls == []
+
+
+
 def test_pass_runs_under_the_callers_profile_scope(tmp_path):
     from hermes_constants import reset_hermes_home_override, set_hermes_home_override
 
