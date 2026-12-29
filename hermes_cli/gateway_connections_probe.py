@@ -40,6 +40,14 @@ def _credential_headers(connection_id: str) -> tuple[str, dict[str, str]]:
     return snap["url"], headers
 
 
+def _is_signed_out_status(body: Any) -> bool:
+    """The trimmed ``/api/status`` body a gated Webapp answers a caller it does not count as
+    signed in (mirrors the Desktop's ``isSignedOutStatus``): ``auth_required`` with neither the
+    session count nor the install id the full body always carries."""
+    return (isinstance(body, dict) and body.get("auth_required") is True
+            and "active_sessions" not in body and "install_id" not in body)
+
+
 async def _probe(base_url: str, headers: dict[str, str]) -> dict[str, Any]:
     import httpx
 
@@ -58,6 +66,9 @@ async def _probe(base_url: str, headers: dict[str, str]) -> dict[str, Any]:
         body = resp.json()
     except ValueError:
         body = {}
+    if _is_signed_out_status(body):
+        raise store.ConnectionStoreError(
+            "The gateway is reachable, but it did not accept the saved sign-in. Sign in to this connection and test again.")
     return {"ok": True, "baseUrl": base_url, "version": (body or {}).get("version") or None}
 
 

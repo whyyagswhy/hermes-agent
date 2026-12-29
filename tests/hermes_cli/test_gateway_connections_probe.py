@@ -27,7 +27,7 @@ def connection(monkeypatch, tmp_path):
 @pytest.fixture
 def status_server():
     seen = []
-    state = {"status": 200}
+    state = {"status": 200, "body": {"version": "fixture-version"}}
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
@@ -35,7 +35,7 @@ def status_server():
             self.send_response(state["status"])
             self.send_header("Content-Type", "application/json")
             self.end_headers()
-            self.wfile.write(json.dumps({"version": "fixture-version"}).encode())
+            self.wfile.write(json.dumps(state["body"]).encode())
 
         def log_message(self, *_args):
             pass
@@ -109,3 +109,32 @@ def test_ssh_test_reports_reach_failures_and_keeps_the_webapp_gate(connection, s
     monkeypatch.setattr(web_server.app.state, "ui_surface", "serve")
     assert client.post(path).status_code == 404
     assert attempts == [connection["id"]]
+
+
+@pytest.mark.asyncio
+async def test_remote_test_rejects_a_signed_out_status_body(status_server, monkeypatch, tmp_path):
+    """A gated Webapp answers /api/status with the trimmed signed-out body and HTTP 200 while the
+    saved credential is not accepted; Test must not report that as reachable (#179000)."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / ".hermes"))
+    status_server.state["body"] = {"version": "fixture-version", "auth_required": True,
+                                   "auth_providers": ["nous"], "overall": "ok"}
+    entry, _registry = store.save_connection({
+        "kind": "remote", "label": "OAuth remote", "url": status_server.base_url, "authMode": "oauth"})
+    store.write_tokens(entry["id"], {"accessToken": "fixture-access"}, issued_by=status_server.base_url)
+    with pytest.raises(store.ConnectionStoreError, match="sign-in"):
+        await probe.probe_connection(entry["id"])
+
+
+@pytest.mark.asyncio
+async def test_remote_test_accepts_a_verified_status_body(status_server, monkeypatch, tmp_path):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / ".hermes"))
+    status_server.state["body"] = {"version": "fixture-version", "auth_required": True,
+                                   "auth_providers": ["nous"], "overall": "ok",
+                                   "active_sessions": 0, "install_id": "fixture-install"}
+    entry, _registry = store.save_connection({
+        "kind": "remote", "label": "OAuth remote", "url": status_server.base_url, "authMode": "oauth"})
+    store.write_tokens(entry["id"], {"accessToken": "fixture-access"}, issued_by=status_server.base_url)
+    result = await probe.probe_connection(entry["id"])
+    assert result == {"ok": True, "baseUrl": status_server.base_url, "version": "fixture-version"}

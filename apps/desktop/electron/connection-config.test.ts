@@ -37,6 +37,7 @@ import {
   profileRemoteOverride,
   profileSshOverride,
   remoteRequestMatchesBaseUrl,
+  requireSignedInStatus,
   resolveAuthMode,
   resolveProfileApiRequest,
   resolveProfileBackendRoute,
@@ -1323,6 +1324,32 @@ test('authModeFromStatus: interactive flows and legacy bodies stay oauth', () =>
     authModeFromStatus({ auth_required: true, auth_flows: 'cookie', auth_providers: ['session-token'] }),
     'oauth'
   )
+})
+
+// --- requireSignedInStatus ---
+
+test('requireSignedInStatus: a 200 body trimmed by a gated Webapp fails the Test', async () => {
+  await assert.rejects(
+    requireSignedInStatus(async () => ({
+      version: '1.2.3',
+      auth_required: true,
+      auth_providers: ['nous'],
+      auth_flows: ['cookie', 'native_pkce'],
+      overall: 'ok'
+    })),
+    /did not accept the saved sign-in/
+  )
+  await assert.rejects(requireSignedInStatus(async () => ({ auth_required: true })), /sign-in/)
+})
+
+test('requireSignedInStatus: a verified or ungated status body stays reachable', async () => {
+  const verified = { auth_required: true, active_sessions: 0, install_id: 'fixture' }
+  assert.equal(await requireSignedInStatus(async () => verified), verified)
+  assert.deepEqual(await requireSignedInStatus(async () => ({ auth_required: false, version: '1.2.3' })), {
+    auth_required: false,
+    version: '1.2.3'
+  })
+  assert.equal(await requireSignedInStatus(async () => null), null)
 })
 
 // --- resolveAuthMode ---

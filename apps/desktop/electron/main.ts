@@ -183,6 +183,7 @@ import {
   profileRemoteOverride,
   type ProfileRouteOptions,
   profileSshOverride,
+  requireSignedInStatus,
   resolveAuthMode,
   resolveProfileApiRequest,
   resolveProfileBackendRoute,
@@ -9160,9 +9161,8 @@ async function testDesktopConnectionConfig(input: any = {}) {
 }
 
 async function fetchConnectionStatus(baseUrl, authMode, token, headers = {}) {
-  // Native PKCE bearer first, OAuth session cookies second — the same two
-  // credentials real traffic uses, in the same order (fetchJsonForBackend).
-  return fetchJsonForBackend({ baseUrl, authMode, token, headers }, '/api/status', { timeoutMs: 8_000 })
+  // Native PKCE bearer first, OAuth session cookies second (fetchJsonForBackend).
+  return requireSignedInStatus(() => fetchJsonForBackend({ baseUrl, authMode, token, headers }, '/api/status', { timeoutMs: 8_000 }))
 }
 
 function resetBootProgressForReconnect() {

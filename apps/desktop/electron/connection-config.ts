@@ -1294,6 +1294,35 @@ function authModeFromStatus(statusBody) {
 }
 
 /**
+ * Whether an `/api/status` body is the trimmed answer a gated Webapp gives a caller it does not
+ * count as signed in: `auth_required` with neither the session count nor the install id the full
+ * body always carries. Mirrors `src/lib/signed-out-status.ts`; Test must not report it reachable.
+ */
+function isSignedOutGatewayStatus(status: unknown): boolean {
+  if (!status || typeof status !== 'object') {
+    return false
+  }
+
+  const body = status as Record<string, unknown>
+
+  return body.auth_required === true && !('active_sessions' in body) && !('install_id' in body)
+}
+
+/** `/api/status` through *fetchStatus*, rejecting the trimmed signed-out body a gated Webapp
+ * answers a caller it does not count as signed in so Test never reports it reachable. */
+async function requireSignedInStatus<T>(fetchStatus: () => Promise<T>): Promise<T> {
+  const status = await fetchStatus()
+
+  if (isSignedOutGatewayStatus(status)) {
+    throw new Error(
+      'The gateway is reachable, but it did not accept the saved sign-in. Sign in to this connection, then test again.'
+    )
+  }
+
+  return status
+}
+
+/**
  * Resolve the effective auth mode for a coerce/save operation.
  * Explicit input wins; otherwise inherit the saved value; default 'token'.
  * Returns 'oauth' | 'token'.
@@ -1393,6 +1422,7 @@ export {
   profileRemoteOverride,
   profileSshOverride,
   remoteRequestMatchesBaseUrl,
+  requireSignedInStatus,
   resolveAuthMode,
   resolveProfileApiRequest,
   resolveProfileBackendRoute,
