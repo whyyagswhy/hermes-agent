@@ -4,6 +4,7 @@ import { test } from 'vitest'
 
 import {
   type ActiveWork,
+  activeWorkFallback,
   backendOwnedByApp,
   mergeActiveWork,
   normalizeActiveWork,
@@ -147,6 +148,15 @@ test('mergeActiveWork keeps a live count when the per-window map reads empty', (
   const merged = mergeActiveWork([mapWork, cached])
   assert.equal(merged.count, 2)
   assert.deepEqual(merged.titles, ['Fix login'])
+})
+
+test('an idle window publish cannot erase another window from the last-seen fallback', () => {
+  const activeWindow = normalizeActiveWork({ count: 1, titles: ['Fix login'] })
+  const idleWindow = normalizeActiveWork({ count: 0, titles: [] })
+  const cached = activeWorkFallback([activeWindow, idleWindow])
+  assert.deepEqual(cached, { count: 1, titles: ['Fix login'] })
+  // Window A's webContents is forgotten mid-turn; the cached fallback still holds its turn.
+  assert.equal(mergeActiveWork([cached]).count, 1)
 })
 
 // -- unsaved Files-pane edits (Cowork v7.37095.0 parity) ----------------------

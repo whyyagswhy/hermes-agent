@@ -83,6 +83,15 @@ export function mergeActiveWork(reports: Iterable<ActiveWork>): ActiveWork {
   return withUnsaved({ count: Math.max(count, titles.length), titles }, unsaved)
 }
 
+/**
+ * The quit-time fallback cache after a renderer publishes its active work: the merged turns
+ * of every window still reporting, so an idle second window cannot erase another window's
+ * in-flight turn when that window's webContents is later forgotten mid-turn.
+ */
+export function activeWorkFallback(reports: Iterable<ActiveWork>): ActiveWork {
+  return turnsOnly(mergeActiveWork(reports))
+}
+
 function bulletList(items: readonly string[], total: number = items.length): string[] {
   const listed = items.slice(0, MAX_LISTED)
   const remaining = total - listed.length

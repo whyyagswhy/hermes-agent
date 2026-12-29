@@ -552,12 +552,12 @@ import { installQuickEntryWindowPicker } from './quick-entry-window-picker-ipc'
 import { createQuitFinalization } from './quit-finalization'
 import {
   type ActiveWork,
+  activeWorkFallback,
   backendOwnedByApp,
   mergeActiveWork,
   normalizeActiveWork,
   quitPromptFor,
   shouldGuardWindowClose,
-  turnsOnly,
   type UnsavedEditsAction
 } from './quit-guard'
 import {
@@ -15207,7 +15207,7 @@ ipcMain.on('hermes:active-work', (event, payload) => {
 
   const work = normalizeActiveWork(payload)
   activeWorkByWebContents.set(id, work)
-  lastActiveWorkSeen = turnsOnly(work)
+  lastActiveWorkSeen = activeWorkFallback(activeWorkByWebContents.values())
 
   if (owner?.webContents === event.sender && event.senderFrame === event.sender.mainFrame) {
     streamThrottle.setVoiceActive(owner, payload?.voiceActive === true)
