@@ -138,15 +138,35 @@ def drop_stale_model_route(model_cfg: Any, provider: Any, config: Any = None) ->
     return popped, False
 
 
+def _catalog_family(key: str) -> str:
+    """Leading family token of a catalog key: ``grok-4.6`` -> ``grok``."""
+    return key.lower().split("-", 1)[0].split(".", 1)[0]
+
+
+def same_catalog_window(model_a: Any, model_b: Any) -> bool:
+    """True when two model ids resolve to the same built-in catalog window in one family."""
+    a = str(model_a or "").strip().lower()
+    b = str(model_b or "").strip().lower()
+    if not a or not b:
+        return False
+    from agent.model_metadata import DEFAULT_CONTEXT_LENGTHS, _longest_key_match
+    hit_a = _longest_key_match(DEFAULT_CONTEXT_LENGTHS, a)
+    hit_b = _longest_key_match(DEFAULT_CONTEXT_LENGTHS, b)
+    if hit_a is None or hit_b is None or hit_a[1] != hit_b[1]:
+        return False
+    return _catalog_family(hit_a[0]) == _catalog_family(hit_b[0])
+
+
 def should_clear_context_pin(configured_model: Any, active_model: Any, configured_base_url: Any, active_base_url: Any,
                              configured_provider: Any, active_provider: Any) -> bool:
     """True when a configured ``model.context_length`` pin no longer matches its runtime route.
     Fail-closed: any error during route comparison returns ``True`` (drop the pin) so a stale window
     never silently inflates the compression threshold."""
     configured_model = str(configured_model or "").strip()
-    if configured_model and configured_model != str(active_model or "").strip():
-        return True
     try:
+        if configured_model and configured_model != str(active_model or "").strip():
+            if not same_catalog_window(configured_model, active_model):
+                return True
         from agent.agent_init import _context_route_mismatch
         return _context_route_mismatch(configured_base_url, active_base_url, configured_provider, active_provider)
     except Exception:

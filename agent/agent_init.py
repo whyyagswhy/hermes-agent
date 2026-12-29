@@ -50,7 +50,7 @@ from agent.tool_guardrails import (
 )
 from hermes_cli.config import DEFAULT_CONFIG, cfg_get
 from hermes_cli.model_normalize import startup_model
-from hermes_cli.route_identity import normalize_route_base_url, provider_bound_base_url
+from hermes_cli.route_identity import normalize_route_base_url, provider_bound_base_url, same_catalog_window
 from hermes_cli.timeouts import get_provider_request_timeout
 from hermes_constants import get_hermes_home
 from session_rules.session_ids import new_session_id
@@ -1508,10 +1508,8 @@ def _scope_context_length_to_default_runtime(
         _configured_base_url, _active_base_url, str(_model_cfg.get("provider") or "").strip(),
         agent.provider, already_normalized=True,
     )
-    _model_mismatch = bool(
-        _configured_default_runtime_model
-        and _configured_default_runtime_model != _active_runtime_model
-    )
+    _model_mismatch = bool(_configured_default_runtime_model and _configured_default_runtime_model != _active_runtime_model
+                           and not same_catalog_window(_configured_default_runtime_model, _active_runtime_model))
     if _model_mismatch or _route_mismatch:
         _ra().logger.debug(
             "Ignoring model.context_length=%s for startup runtime %s at %s "
