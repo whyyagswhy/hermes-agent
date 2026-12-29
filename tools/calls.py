@@ -28,7 +28,7 @@ from tools.arg_coercion import coerce_tool_args
 from tools.connectors.effects import ApprovalSnapshot, approvals_checked, enforced
 from tools.context import CallIds
 from tools.registry import registry, tool_error
-from tools.results import DEFAULT_RESULT_SIZE_CHARS, _sanitize_tool_error
+from tools.results import DEFAULT_RESULT_SIZE_CHARS, PendingTransformResult, _sanitize_tool_error
 from tools.toolsets import _select_tool_names
 from tools.user_device.dispatch import device_dispatch
 
@@ -527,6 +527,9 @@ def _apply_transform_tool_result_hook(function_name: str, function_args: dict[st
     first string return wins. Gated on has_hook so the no-listener path is cheap.
     """
     try:
+        if isinstance(result, str) and _post_tool_call_hook_suppressed.get():
+            # An outer executor owns post_tool_call and runs transform_tool_result after it.
+            return PendingTransformResult(result)
         from hermes_cli.lifecycle import has_hook, invoke_hook
         if has_hook("transform_tool_result"):
             status, error_type, error_message = _tool_result_observer_fields(function_name, result)

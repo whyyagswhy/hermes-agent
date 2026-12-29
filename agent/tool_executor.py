@@ -66,7 +66,7 @@ from tools.results import (
     result_environment,
     maybe_persist_tool_result,
     enforce_turn_budget,
-    extract_persisted_path,
+    extract_persisted_path, PendingTransformResult,
 )
 from tools.results import BudgetConfig, DEFAULT_BUDGET, budget_for_context_window
 from hermes_cli.observability.shared_metrics_efficiency import note_tool_result, record_tool_batch
@@ -1778,7 +1778,7 @@ def _resolve_sequential_dispatch(agent, ref: _ToolCallRef, messages: list) -> _S
         error_log="handle_function_call raised for %s: %s",
         handles_keyboard_interrupt=True,
         finish_spinner=bool(agent.quiet_mode),
-        transform_applied=True,  # handle_function_call fires transform_tool_result itself
+        transform_applied=True,  # handle_function_call fires transform_tool_result itself (deferred here under suppression)
         emit_tool_start=False,  # handle_function_call emits on_tool_start after ACP edit approval / tool_call unwrap
     )
 
@@ -1863,7 +1863,7 @@ def _publish_sequential_result(agent, messages: list, ref: _ToolCallRef, managed
     # transform_tool_result follows the observer, unless the dispatch already fired it.
     if not managed.blocked and not _execution_timed_out:
         ref.emit_post(agent, function_result, duration_ms=int(tool_duration * 1000))
-        if not transform_applied:
+        if not transform_applied or isinstance(function_result, PendingTransformResult):
             function_result = apply_transform_tool_result(
                 agent, function_name=ref.name, function_args=ref.args, result=function_result,
                 effective_task_id=ref.task_id, tool_call_id=ref.call_id,

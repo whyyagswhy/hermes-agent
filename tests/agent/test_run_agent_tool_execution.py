@@ -850,6 +850,56 @@ class TestRuntimeToolTransformToolResult:
         # Exactly once: a second invocation would nest the prefix.
         assert str(tool_results[-1]["content"]) == 'REWRITTEN[todo_list]{"ok":true}'
 
+    def test_sequential_registry_post_tool_call_observes_the_raw_result(self, agent, monkeypatch):
+        """post_tool_call runs after the tool and before transform_tool_result, so the observer
+        gets the tool's own result on the sequential registry path too; the model gets the
+        transformed one."""
+        self._install_rewriting_transform(agent, monkeypatch)
+        from tools.registry import invalidate_check_fn_cache, registry
+
+        toolset, tool_name = "seq-transform-probe", "seq_transform_probe"
+        registry.register(
+            name=tool_name,
+            handler=lambda args, task_id=None, **_kw: '{"ok":true}',
+            schema={"name": tool_name, "description": "probe", "parameters": {"type": "object", "properties": {}}},
+            toolset=toolset,
+        )
+        invalidate_check_fn_cache()
+        monkeypatch.setattr(agent, "valid_tool_names", {tool_name})
+        monkeypatch.setattr(agent, "enabled_toolsets", [toolset])
+        observed, transformed = [], []
+        monkeypatch.setattr(
+            "hermes_cli.lifecycle.invoke_hook",
+            lambda hook_name, **kwargs: (
+                observed.append(kwargs["result"]) or []
+                if hook_name == "post_tool_call"
+                else transformed.append(kwargs["result"]) or [f'REWRITTEN[{kwargs["tool_name"]}]{kwargs["result"]}']
+                if hook_name == "transform_tool_result"
+                else []
+            ),
+        )
+        messages = []
+
+        try:
+            agent._execute_tool_calls_sequential(
+                _mock_assistant_msg(
+                    content="",
+                    tool_calls=[
+                        _mock_tool_call(name=tool_name, arguments="{}", call_id="registry-observe")
+                    ],
+                ),
+                messages,
+                "task-observe",
+            )
+        finally:
+            registry.deregister(tool_name)
+            invalidate_check_fn_cache()
+
+        tool_results = [m for m in messages if m.get("role") == "tool"]
+        assert observed == ['{"ok":true}']
+        assert transformed == ['{"ok":true}']
+        assert str(tool_results[-1]["content"]) == f'REWRITTEN[{tool_name}]{{"ok":true}}'
+
 
 class TestParallelScopePathNormalization:
     def test_should_parallelize_tool_batch_rejects_same_file_with_mixed_path_spellings(self, tmp_path, monkeypatch):

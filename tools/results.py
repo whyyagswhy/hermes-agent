@@ -98,6 +98,11 @@ def _configured_mcp_result_size() -> int:
     return DEFAULT_MCP_RESULT_SIZE_CHARS
 
 
+class PendingTransformResult(str):
+    """A registry result whose ``transform_tool_result`` the outer sequential executor runs
+    after its ``post_tool_call``, which must observe the tool's own result."""
+
+
 @dataclass(frozen=True)
 class BudgetConfig:
     """Immutable budget constants: per-result threshold (``resolve_threshold``),
