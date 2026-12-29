@@ -123,6 +123,8 @@ class TestResolveContextCompressionTimeouts:
         # clamps below are judged on their own, and on in the dedicated test.
         import agent.auxiliary_client as aux
         monkeypatch.setattr(aux, "_effective_aux_timeout", lambda task, timeout: 0.0)
+        monkeypatch.setattr(aux, "_get_task_no_progress_timeout", lambda task: None)
+        monkeypatch.setattr(aux, "_get_auxiliary_task_config", lambda task: {})
 
 
     def test_idle_is_floored_at_the_aux_compression_request_budget(self, monkeypatch):
@@ -145,6 +147,36 @@ class TestResolveContextCompressionTimeouts:
         )
         assert idle == 90.0
         assert ceiling == 90.0
+
+    def test_explicit_no_progress_timeout_bounds_the_aux_idle_floor(self, monkeypatch):
+        """A configured auxiliary.compression.no_progress_timeout caps the idle floor the aux
+        request budget raises; the full request timeout stays the total ceiling."""
+        import agent.auxiliary_client as aux
+        monkeypatch.setattr(aux, "_effective_aux_timeout", lambda task, timeout: 1800.0)
+        monkeypatch.setattr(aux, "_get_task_no_progress_timeout", lambda task: 300.0)
+        assert resolve_context_compression_timeouts({}) == (300.0, 1800.0)
+
+    def test_fallback_entry_timeout_is_reserved_in_the_ceiling(self, monkeypatch):
+        """A configured fallback chain entry keeps its timeout budget inside the shared pre-commit
+        ceiling, so a stalled primary does not spend the deadline and skip the fallback."""
+        import agent.auxiliary_client as aux
+        monkeypatch.setattr(aux, "_effective_aux_timeout", lambda task, timeout: 1800.0)
+        monkeypatch.setattr(aux, "_get_task_no_progress_timeout", lambda task: None)
+        monkeypatch.setattr(aux, "_get_auxiliary_task_config", lambda task: {
+            "fallback_chain": [{"provider": "gemini", "model": "gemini-helium", "timeout": 180}]
+        })
+        assert resolve_context_compression_timeouts({}) == (1800.0, 1980.0)
+
+    def test_fallback_entry_timeout_reserved_without_an_explicit_model(self, monkeypatch):
+        """A fallback entry needs only a provider (the aux client resolves the model), so its
+        timeout budget is still reserved."""
+        import agent.auxiliary_client as aux
+        monkeypatch.setattr(aux, "_effective_aux_timeout", lambda task, timeout: 1800.0)
+        monkeypatch.setattr(aux, "_get_task_no_progress_timeout", lambda task: None)
+        monkeypatch.setattr(aux, "_get_auxiliary_task_config", lambda task: {
+            "fallback_chain": [{"provider": "gemini", "timeout": 180}]
+        })
+        assert resolve_context_compression_timeouts({}) == (1800.0, 1980.0)
 
 
 class TestRunCompressContextWithProgressTimeout:

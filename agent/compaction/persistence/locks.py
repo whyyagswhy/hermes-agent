@@ -154,11 +154,35 @@ def resolve_context_compression_timeouts(compression_cfg: Optional[dict] = None)
         # host idle watchdog defaults to 120s. Clamp the idle window up to at least the effective aux
         # compression timeout so prep/chunking work with no streamed tokens yet is not cut off. Only raises:
         # an explicit cfg value above the aux budget is kept, and idle never exceeds the ceiling.
-        from agent.auxiliary_client import _effective_aux_timeout
+        from agent.auxiliary_client import (
+            _coerce_positive_timeout,
+            _effective_aux_timeout,
+            _get_auxiliary_task_config,
+            _get_task_no_progress_timeout,
+        )
         _aux_budget = float(_effective_aux_timeout("compression", None))
         if _aux_budget > 0:
             ceiling = max(ceiling, _aux_budget)
-            idle = max(idle, min(_aux_budget, ceiling))
+            _idle_floor = min(_aux_budget, ceiling)
+            # An explicit auxiliary.compression.no_progress_timeout bounds the zero-progress window; do not
+            # raise the host idle watchdog above it up to the full request budget (a local endpoint has no
+            # pre-first-token stream watchdog, so the host idle is its only zero-progress limit).
+            with contextlib.suppress(Exception):
+                _no_progress = _get_task_no_progress_timeout("compression")
+                if _no_progress:
+                    _idle_floor = min(_idle_floor, float(_no_progress))
+            idle = max(idle, _idle_floor)
+            # Reserve the configured fallback chain's first timeout inside the shared pre-commit ceiling, so
+            # a stalled primary that spends the full idle window still leaves the fallback a live budget.
+            with contextlib.suppress(Exception):
+                _chain = _get_auxiliary_task_config("compression").get("fallback_chain")
+                for _entry in _chain if isinstance(_chain, list) else ():
+                    if not isinstance(_entry, dict) or not str(_entry.get("provider") or "").strip():
+                        continue
+                    _fallback_timeout = _coerce_positive_timeout(_entry.get("timeout"))
+                    if _fallback_timeout:
+                        ceiling = max(ceiling, idle + float(_fallback_timeout))
+                    break
     return idle, ceiling
 
 
