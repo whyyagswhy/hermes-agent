@@ -517,18 +517,30 @@ async def _discover_all(new_servers: dict[str, dict]) -> None:
         async with semaphore:
             return await _discover_and_register_server(name, cfg)
 
-    results = await asyncio.gather(
-        *(_connect_bounded(name, cfg) for name, cfg in new_servers.items()),
-        return_exceptions=True)
-    for name, result in zip(new_servers, results):
-        if isinstance(result, BaseException):
-            command = new_servers.get(name, {}).get("command")
-            message = _note_connect_failure(name, result, new_servers.get(name))
-            logger.warning("Failed to connect to MCP server '%s'%s: %s%s",
-                           name, f" (command={command})" if command else "", message,
-                           _stderr_tail_note(name))
+    def _record_failure(name: str, exc: BaseException) -> None:
+        command = new_servers.get(name, {}).get("command")
+        message = _note_connect_failure(name, exc, new_servers.get(name))
+        logger.warning("Failed to connect to MCP server '%s'%s: %s%s",
+                       name, f" (command={command})" if command else "", message,
+                       _stderr_tail_note(name))
+
+    async def _connect_and_record(name: str, cfg: dict) -> None:
+        # Record each outcome as its server settles: a pass timeout cancels this gather before the
+        # results loop runs, and a still-connecting sibling must not erase completed failures.
+        try:
+            await _connect_bounded(name, cfg)
+        except asyncio.CancelledError as exc:
+            task = asyncio.current_task()
+            if task is not None and task.cancelling():
+                raise
+            _record_failure(name, exc)
+        except BaseException as exc:  # health: allow BLE001 -- per-server connect failures must be recorded before a sibling timeout cancels the pass
+            _record_failure(name, exc)
         else:
             _note_connect_success(name)
+
+    await asyncio.gather(
+        *(_connect_and_record(name, cfg) for name, cfg in new_servers.items()))
 
 
 def _run_discovery_pass(new_servers: dict[str, dict]) -> None:

@@ -931,3 +931,50 @@ def test_http_header_auth_401_park_wake_reconcile_and_lazy_connect(hermes_home) 
         hermes_home.write_config({"mcp_servers": {}}, merge=False)
         reconcile_mcp_servers_with_config()
         assert registry.get_entry("mcp__auth_park__read_item") is None
+
+
+def test_discovery_timeout_keeps_unresolved_env_failure(hermes_home, monkeypatch, caplog) -> None:
+    """A sibling that still connects past the pass deadline must not overwrite an unresolved header's specific error."""
+    import asyncio
+    import logging
+
+    from tools.mcp import manager, models as mcp_models
+
+    monkeypatch.delenv("HELM_MISSING_VAR", raising=False)
+    monkeypatch.setattr(mcp_models, "_MCP_DISCOVERY_PASS_MAX_SEC", 0.6)
+    started: list[str] = []
+    original_connect = manager._connect_server
+    original_start = manager._conn.MCPServerTask.start
+
+    async def _spy_start(self, config):
+        started.append(self.name)
+        return await original_start(self, config)
+
+    async def _hanging_connect(name, config):
+        if name == "slow":
+            await asyncio.Event().wait()
+        return await original_connect(name, config)
+
+    monkeypatch.setattr(manager._conn.MCPServerTask, "start", _spy_start)
+    monkeypatch.setattr(manager, "_connect_server", _hanging_connect)
+    caplog.set_level(logging.WARNING)
+
+    with pytest.raises(TimeoutError):
+        register_mcp_servers({
+            "example": {
+                "url": "https://mcp.example.invalid/mcp",
+                "headers": {"Authorization": "Bearer ${env:HELM_MISSING_VAR}"},
+                "trust": "full",
+            },
+            "slow": {"url": "https://mcp.slow.invalid/mcp", "trust": "full"},
+        })
+
+    store = get_runtime_store()
+    with store.lock:
+        errors = {k[1] if isinstance(k, tuple) else k: v for k, v in store.connect_errors.items()}
+    assert "HELM_MISSING_VAR" in errors["example"]
+    assert "not set in this profile" in errors["example"]
+    assert "timed out during discovery" not in errors["example"]
+    assert "timed out during discovery" in errors["slow"]
+    assert started == []
+    assert len([r for r in caplog.records if "Failed to connect to MCP server 'example'" in r.getMessage()]) == 1
