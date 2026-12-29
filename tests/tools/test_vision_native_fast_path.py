@@ -114,6 +114,18 @@ class TestSupportsMediaInToolResults:
         finally:
             clear_runtime_main()
 
+    def test_gemini_pre_3_model_stays_on_aux_path(self):
+        """A Gemini model before 3.x is vision-capable in the catalog but rejects
+        multimodal tool-result content; the catalog lookup must not re-open the
+        fast path when the session runs on it (#179047)."""
+        from tools.vision_tools import _accepts_tool_result_images, _supports_media_in_tool_results
+        from agent import image_routing
+
+        with patch.object(image_routing, "_lookup_supports_vision", return_value=True):
+            assert _supports_media_in_tool_results("gemini", "gemini-helium") is False
+            assert _accepts_tool_result_images("gemini", "gemini-helium", {}) is False
+            assert _accepts_tool_result_images("gemini", "gemini-3-flash", {}) is True
+
     def test_openrouter_xiaomi_route_vetoes_native_fast_path(self):
         """A vision-capable catalog entry cannot override a routed Xiaomi veto."""
         from tools.vision_tools import _should_use_native_vision_fast_path

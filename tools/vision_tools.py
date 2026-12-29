@@ -581,6 +581,9 @@ def _accepts_tool_result_images(provider: str, model: str, cfg: Optional[dict[st
         return False
     if _supports_media_in_tool_results(provider, model):
         return True
+    p = provider.strip().lower() if isinstance(provider, str) else ""
+    if p in _GEMINI_PROVIDERS:
+        return False
     from agent.image_routing import _lookup_supports_vision
     return _lookup_supports_vision(provider, model, cfg) is True
 
