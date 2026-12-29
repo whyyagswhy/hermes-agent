@@ -1309,6 +1309,7 @@ export class HermesGateway extends JsonRpcGatewayClient {
           session_id: sessionId,
           defer_history: true,
           omit_messages: true,
+          skip_reask: true,
           ...(params.profile ? { profile: params.profile } : {})
         },
         remainingRequestBudget(deadline, signal),

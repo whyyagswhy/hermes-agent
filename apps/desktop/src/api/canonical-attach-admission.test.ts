@@ -89,7 +89,7 @@ test.each(verbs)('$method resumes the session on this socket first', async ({ me
     expect(client.sessionWire).toBe('canonical')
     await expect(send()).resolves.toEqual(result)
     expect(sent().map(frame => frame.method)).toEqual(['session.resume', method])
-    expect(sent()[0].params).toEqual({ session_id: 'same', profile: 'alpha', defer_history: true, omit_messages: true })
+    expect(sent()[0].params).toEqual({ session_id: 'same', profile: 'alpha', defer_history: true, omit_messages: true, skip_reask: true })
     expect(sent()[1].params).toEqual({ session_id: 'same', profile: 'alpha', ...params })
 
     // Subscribed now: the next call on this socket does not resume again.

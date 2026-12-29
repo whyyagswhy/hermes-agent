@@ -1043,6 +1043,9 @@ class AuthorityConnection:
         # ``omit_messages``: the client pages the transcript itself (Desktop over REST), so the attach reads no
         # compression lineage (a whole-lineage read here made every open of a long chat cost seconds).
         omit = params.get('omit_messages') is True
+        # Auto-attach before a metadata mutation is not a viewer opening the chat: replaying an
+        # already-asked deferred pick here races the client's own confirmed resend.
+        skip_reask = params.get('skip_reask') is True
         # A client opening the session (not a poll on its attachment, not a reconnect): the open is queued
         # before the attach yields, so no turn another viewer submits meanwhile runs ahead of it.
         opening = None
@@ -1050,7 +1053,8 @@ class AuthorityConnection:
             from gateway.session_open import open_local
             opening = open_local(self.authority, ref)
         try:
-            snapshot = await self.authority.attach(self.actor, ref, history=not omit, replay_from=replay_from)
+            snapshot = await self.authority.attach(self.actor, ref, history=not omit, replay_from=replay_from,
+                                                  skip_reask=skip_reask)
             if self.replay_cursors.get(requested) == replay_from:
                 self.replay_cursors.pop(requested, None)
             if reconnect:

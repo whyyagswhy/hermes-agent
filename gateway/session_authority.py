@@ -458,7 +458,7 @@ class SessionAuthority:
             raise
 
     @answers_client
-    async def attach(self, actor, ref, *, history=True, replay_from=None):
+    async def attach(self, actor, ref, *, history=True, replay_from=None, skip_reask=False):
         """Join *ref*'s event stream and snapshot it. ``history=False``: the snapshot carries no transcript
         (``history == ()``), only the physical ``transcript_target``, so the display-row lineage read is
         skipped; for a viewer that pages the transcript itself (Desktop over REST).
@@ -494,7 +494,7 @@ class SessionAuthority:
         from gateway.session_viewer_close import cancel_persisted_close
         await authority_persistence(self).aio.call(cancel_persisted_close, self, ref.session_id)  # the viewer cancels it
         from gateway.session_deferred_pick import reask_on_attach
-        await reask_on_attach(self, ref, live)
+        await reask_on_attach(self, ref, live, skip_reask=skip_reask)
         return snapshot
 
     def _read_attach(self, ref, live, history, prepared):

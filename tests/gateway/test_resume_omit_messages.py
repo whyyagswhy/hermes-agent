@@ -269,7 +269,7 @@ async def test_work_a_resume_starts_but_does_not_await_reads_exact_totals(tmp_pa
     elif work == 'stale-inventory-rebuild':
         monkeypatch.setattr(session_local_inventory, 'session_inventory', lambda *_: read() or {})
     else:
-        async def reask(authority, ref, live):
+        async def reask(authority, ref, live, **kwargs):
             authority._schedule(ref)
 
         async def drain(ref):

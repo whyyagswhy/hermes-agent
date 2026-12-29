@@ -41,9 +41,12 @@ def defer_pick(authority, actor, ref, params):
     return result
 
 
-async def reask_on_attach(authority, ref, live):
+async def reask_on_attach(authority, ref, live, *, skip_reask=False):
     """A guarded pick asked only the viewers present at its boundary (and an owner restart drops
-    the stream): a newly attached viewer gets the ask again, re-checked at the next boundary."""
+    the stream): a newly attached viewer gets the ask again, re-checked at the next boundary.
+    A metadata-only auto-attach (Desktop before a session.mutate) is not a viewer and skips it."""
+    if skip_reask:
+        return
     from gateway.session_persistence import authority_persistence
     # The store's own pool: an attach must not queue behind slow work on asyncio.to_thread's shared one.
     stored = await authority_persistence(authority).aio.runtime.deferred_pick(ref.session_id)

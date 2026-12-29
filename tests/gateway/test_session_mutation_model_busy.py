@@ -513,3 +513,68 @@ async def test_a_reasoning_command_raced_by_another_mutation_is_not_refused(tmp_
     finally:
         await owner.close()
         store.close_all_db_handles()
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures('authority_cwd_in_tmp')
+async def test_a_pre_mutation_attach_does_not_reask_an_already_asked_pick(tmp_path, monkeypatch):
+    from agent.compaction.context_accounting import capture_usage_anchor
+    from persistence.workers.vocabulary import USAGE_ANCHOR_MODEL_CONFIG_KEY
+    from gateway.session_contract import Submission
+    from gateway.session_controls import AuthorityConnection
+    from hermes_cli import model_selection_guards
+    monkeypatch.setattr(model_selection_guards, '_context_cache_threshold', lambda: 1000)
+    started, release = threading.Event(), asyncio.Event()
+    events = []
+    state = {}
+
+    async def handle(event):
+        if event.text == 'RUNNING':
+            started.set()
+            await release.wait()
+        return 'ok'
+    store, db, authority, owner, ref = _owner(tmp_path, monkeypatch, handle)
+    state.update(authority=authority, ref=ref)
+    authority.runner._cached_agent_for = lambda route: None
+    stream = authority.sessions[ref.session_id].event_stream
+    publish = stream.publish
+    monkeypatch.setattr(stream, 'publish', lambda sid, payload, **k: (
+        events.append((k.get('event_type'), payload)), publish(sid, payload, **k))[1])
+    try:
+        seed_messages(db, ref.session_id, {'role': 'user', 'content': 'hello'}, {'role': 'assistant', 'content': 'hi'})
+        db.sessions.patch_model_config(ref.session_id, {USAGE_ANCHOR_MODEL_CONFIG_KEY: capture_usage_anchor(
+            250_000, 10, conversation(db, ref.session_id))})
+        await authority.submit(owner.actor, Submission('running', ref, {'text': 'RUNNING'}, 'queue'))
+        await async_wait_until(started.is_set, timeout=10, what='the first turn is running')
+        assert (await _mutate(owner, db, ref, 'pick', 'guarded'))['result']['status'] == 'deferred'
+        release.set()
+
+        def asks():
+            return [p for t, p in events if t == 'session.updated' and p.get('status') == 'confirmation_required']
+        await async_wait_until(lambda: asks(), timeout=10, what='the guarded pick asked for confirmation')
+        ask = asks()[0]
+        # Desktop's pre-mutation auto-attach resumes with omit_messages and must not re-ask a pick
+        # that already reached the attached viewers.
+        scheduled = []
+        schedule = authority._schedule
+        monkeypatch.setattr(authority, '_schedule', lambda r: (scheduled.append(r.session_id), schedule(r))[1])
+        viewer = AuthorityConnection(authority, object(), {'user_id': 'human'})
+        viewer.actor = owner.actor
+        authority.events[owner.actor.transport_id] = object()
+        reply = await viewer.dispatch({'id': 17, 'method': 'session.resume', 'params': {
+            'session_id': ref.session_id, 'omit_messages': True, 'skip_reask': True}})
+        assert 'result' in reply, reply
+        assert ref.session_id not in scheduled
+        assert authority.sessions[ref.session_id].reask_pick is False
+        assert len(asks()) == 1
+        snap = session_row(db, ref.session_id)
+        confirmed = await owner.dispatch({'id': 9, 'method': 'session.mutate', 'params': {
+            'session_id': ref.session_id, 'request_id': 'confirmed', 'expected_revision': snap['runtime_revision'],
+            'expected_generation': snap['runtime_generation'], 'operation': 'model',
+            'payload': {'model': 'guarded', 'confirm': ask['confirm']}}})
+        assert confirmed['result']['model'] == 'guarded', confirmed
+        assert len(asks()) == 1
+    finally:
+        release.set()
+        await owner.close()
+        store.close_all_db_handles()
