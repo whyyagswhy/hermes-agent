@@ -1950,3 +1950,40 @@ class TestStreamingRenderFormatError:
         e = MockAPIError("Error rendering prompt with jinja template: ...", status_code=500)
         result = classify_api_error(e, provider="lm-studio", model="x")
         assert result.reason != FailoverReason.format_error
+
+
+class TestDeterministic5xx:
+    """A 5xx body that says the same request will fail the same way must not be replayed."""
+
+    EMPTY_ANSWER = {
+        "error": {
+            "message": "'openai/gpt-6.3-astra' (stop reason stop) finished without writing an answer or "
+                       "calling a tool. The same request to the same model will likely end the same way: "
+                       "pick another model, or shorten or rephrase the conversation.",
+            "type": "api_error",
+            "code": "empty_answer",
+            "param": None,
+        }
+    }
+
+    def test_empty_answer_502_fails_fast_and_offers_fallback(self):
+        e = MockAPIError(f"Error code: 502 - {self.EMPTY_ANSWER}", status_code=502, body=self.EMPTY_ANSWER)
+        result = classify_api_error(e, provider="custom", model="openai/gpt-6.3-astra")
+        assert result.reason == FailoverReason.format_error
+        assert result.retryable is False
+        assert result.should_fallback is True
+
+    def test_deterministic_wording_without_code_fails_fast(self):
+        message = ("The model finished without an answer. The same request to the same model will likely "
+                   "end the same way: pick another model.")
+        body = {"error": {"message": message, "type": "api_error"}}
+        e = MockAPIError(f"Error code: 502 - {body}", status_code=502, body=body)
+        result = classify_api_error(e, provider="custom", model="m")
+        assert result.reason == FailoverReason.format_error
+        assert result.retryable is False
+
+    def test_generic_502_stays_retryable(self):
+        e = MockAPIError("Error code: 502 - upstream failed", status_code=502)
+        result = classify_api_error(e, provider="custom", model="m")
+        assert result.reason == FailoverReason.server_error
+        assert result.retryable is True

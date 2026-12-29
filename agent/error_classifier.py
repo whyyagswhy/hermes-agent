@@ -1465,7 +1465,8 @@ def _status_5xx(c: _Ctx) -> Verdict:
     # Request-validation errors as 5xx (codex.nekos.me) fail fast instead of
     # retry-flooding — unless the parameter was injected server-side.
     validation = any(p in c.msg for p in _REQUEST_VALIDATION_PATTERNS) or c.code in _5XX_VALIDATION_CODES
-    if validation and not _is_server_injected_param_rejection(c.msg, c.provider_slug):
+    if (validation and not _is_server_injected_param_rejection(c.msg, c.provider_slug)) or (
+            c.code == "empty_answer" or "will likely end the same way" in c.msg):
         return _V_FORMAT_ERROR
     return _first_match(_RESPONSE_SIZE.sub(" ", c.msg), _OVERFLOW_AS_5XX_RULES) or _V_SERVER_ERROR
 
