@@ -434,8 +434,17 @@ def _build_command_catalog(load_cfg, module_loader) -> tuple[dict, bool]:
         loader_failed = True
         logger.debug("skill discovery failed", exc_info=True)
         warning = f"skill discovery unavailable: {e}"
+    commands_module = module_loader("hermes_cli.commands")
+    verdict = module_loader("gateway.session_commands").command_verdict
+    # Advertise only the arguments the shared gateway's slash.exec runs: a client without its own
+    # handler must not be offered an argument that answers unsupported_command (e.g. /reload mcp).
+    sub = {}
+    for key, args in commands_module.SUBCOMMANDS.items():
+        runnable = [arg for arg in args if verdict(key.lstrip("/"), arg) != "refused"]
+        if runnable:
+            sub[key] = runnable
     payload = {
-        "pairs": cat.pairs, "sub": {k: v[:] for k, v in module_loader("hermes_cli.commands").SUBCOMMANDS.items()},
+        "pairs": cat.pairs, "sub": sub,
         "canon": cat.canon,
         "commands": cat.commands,
         "categories": [{"name": c, "pairs": rows} for c, rows in cat.cat_map.items()],

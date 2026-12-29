@@ -114,6 +114,9 @@ _READ_ARGUMENTS = {
 # applied for this session's profile (`/memory` and `/skills` approve|reject their staged queues;
 # `approval` updates their config.yaml switch, as main's CLI wrote it).
 _CONTROL_ARGUMENTS = {
+    # `/reload skills` rescans this profile's skills (the messaging handler, as in a chat); MCP reload
+    # goes through its confirmation flow and stays refused here.
+    'reload': lambda arg: _first_word(arg) == 'skills',
     # `/model --runtime` is a setting (the codex runtime); every other /model form stays the client's picker.
     'model': lambda arg: _first_word(arg) == '--runtime',
     'skills': lambda arg: _first_word(arg) in {'approve', 'apply', 'reject', 'deny', 'drop', 'approval', 'mode'},
