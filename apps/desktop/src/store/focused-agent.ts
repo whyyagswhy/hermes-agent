@@ -36,6 +36,7 @@ import { $focusedStoredSessionId } from './session-focus'
 export interface FocusedAgentOwner {
   connectionId: string
   profile: string
+  targetProfile?: string
 }
 
 /**
@@ -72,7 +73,11 @@ export const $focusedAgentOwner = computed(
     const hints = getSessionOwnerHints(focused)
 
     if (hints.length === 1) {
-      return { connectionId: hints[0].connectionId, profile: normalizeProfileKey(hints[0].profile) }
+      return {
+        connectionId: hints[0].connectionId,
+        profile: normalizeProfileKey(hints[0].profile),
+        ...(hints[0].targetProfile ? { targetProfile: normalizeProfileKey(hints[0].targetProfile) } : {})
+      }
     }
 
     if (hints.length > 1) {
@@ -106,7 +111,11 @@ function draftOwner(
   const route = resolveNewChatOwnerRoute()
 
   return route
-    ? { connectionId: route.connectionId.trim() || activeConnectionId, profile: normalizeProfileKey(route.profile) }
+    ? {
+        connectionId: route.connectionId.trim() || activeConnectionId,
+        profile: normalizeProfileKey(route.profile),
+        ...(route.targetProfile ? { targetProfile: normalizeProfileKey(route.targetProfile) } : {})
+      }
     : { connectionId: activeConnectionId, profile: normalizeProfileKey(pinned || activeProfile) }
 }
 

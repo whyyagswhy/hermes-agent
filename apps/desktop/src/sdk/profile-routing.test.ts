@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ProfileInfo } from '@/types/hermes'
 
@@ -83,6 +83,7 @@ vi.mock('@/store/session-states', async () => {
     $stalledSessionIds: atom([]),
     $workingSessionIds: atom([]),
     dropTilesForProfile: vi.fn(),
+    knownOwnerForSession: vi.fn(() => undefined),
     sessionTileDelegate: vi.fn(() => null)
   }
 })
@@ -158,6 +159,7 @@ const { openSession: openSessionCore } = await import('@/app/open-session')
 const { deleteProfile, hermesApi } = await import('@/hermes')
 
 const {
+  $gateway,
   activeGatewayConnectionId,
   openGatewayForAgent,
   openGatewayForProfile,
@@ -173,10 +175,11 @@ const {
   $profiles,
   ensureGatewayProfile,
   refreshProfiles,
+  resolveNewChatOwnerRoute,
   setShowAllProfiles
 } = await import('@/store/profile')
 
-const { $focusedRuntimeId, $focusedSessionState, $sessionStates, $sessionTiles, sessionTileDelegate } =
+const { $focusedRuntimeId, $focusedSessionState, $sessionStates, $sessionTiles, knownOwnerForSession, sessionTileDelegate } =
   await import('@/store/session-states')
 
 const { $focusedStoredSessionId } = await import('@/store/session-focus')
@@ -227,7 +230,95 @@ afterEach(() => {
   setMockAtom($messages, [])
   $profiles.set([profile('cached-only')])
   setWorkspaceScope('sessions')
+  setMockAtom($gateway, null)
   delete (window as unknown as { hermesDesktop?: unknown }).hermesDesktop
+})
+
+describe('host.request session-owner routing', () => {
+  const ambientRequest = vi.fn(async () => ({ ambient: true }))
+
+  beforeEach(() => {
+    ambientRequest.mockClear()
+    vi.mocked(knownOwnerForSession).mockReset()
+    vi.mocked(knownOwnerForSession).mockReturnValue(undefined)
+    vi.mocked(requestGatewayForAgent).mockClear()
+    vi.mocked(requestGatewayForProfile).mockClear()
+    setMockAtom($gateway, { request: ambientRequest })
+  })
+
+  it('routes a plugin session.create to the focused chat owner instead of the ambient gateway', async () => {
+    $connection.set({ connectionId: 'builder-conn', mode: 'remote' } as never)
+    $activeGatewayProfile.set('builder')
+
+    await expect(host.request('session.create', { title: 'Doc', source: 'desktop' })).resolves.toMatchObject({
+      connectionId: 'builder-conn',
+      profile: 'builder'
+    })
+
+    expect(requestGatewayForAgent).toHaveBeenCalledWith(
+      'builder-conn',
+      'builder',
+      'session.create',
+      { title: 'Doc', source: 'desktop' }
+    )
+    expect(ambientRequest).not.toHaveBeenCalled()
+  })
+
+  it('routes a session-scoped plugin RPC to the owner of the session it names', async () => {
+    vi.mocked(knownOwnerForSession).mockReturnValue({ connectionId: 'builder-conn', profile: 'builder' })
+
+    await host.request('session.resume', { session_id: 'local-1a5a37e' })
+
+    expect(knownOwnerForSession).toHaveBeenCalledWith('local-1a5a37e')
+    expect(requestGatewayForAgent).toHaveBeenCalledWith(
+      'builder-conn',
+      'builder',
+      'session.resume',
+      { session_id: 'local-1a5a37e' }
+    )
+    expect(ambientRequest).not.toHaveBeenCalled()
+  })
+
+  it('keeps unknown sessions on the ambient gateway and leaves global RPCs untouched', async () => {
+    $connection.set({ connectionId: 'builder-conn', mode: 'remote' } as never)
+    $activeGatewayProfile.set('builder')
+
+    await host.request('session.resume', { session_id: 'unknown-session' })
+    await host.request('config.get', { key: 'agent.model' })
+
+    expect(ambientRequest).toHaveBeenNthCalledWith(1, 'session.resume', { session_id: 'unknown-session' })
+    expect(ambientRequest).toHaveBeenNthCalledWith(2, 'config.get', { key: 'agent.model' })
+    expect(requestGatewayForAgent).not.toHaveBeenCalled()
+  })
+
+  it('forwards a timeout on both the routed and ambient paths', async () => {
+    $connection.set({ connectionId: 'builder-conn', mode: 'remote' } as never)
+    $activeGatewayProfile.set('builder')
+
+    await host.request('session.create', { title: 'Doc' }, 240_000)
+    await host.request('config.get', {}, 240_000)
+
+    expect(requestGatewayForAgent).toHaveBeenCalledWith('builder-conn', 'builder', 'session.create', { title: 'Doc' }, 240_000, undefined)
+    expect(ambientRequest).toHaveBeenLastCalledWith('config.get', {}, 240_000)
+  })
+
+  it('rewrites an explicit profile to the backend target of a remote draft route', async () => {
+    vi.mocked(resolveNewChatOwnerRoute).mockReturnValueOnce({
+      connectionId: 'builder-conn',
+      profile: 'builder',
+      targetProfile: 'backend-builder'
+    })
+
+    $activeGatewayProfile.set('builder')
+
+    await host.request('session.create', { title: 'Doc', source: 'desktop', profile: 'builder' })
+
+    expect(requestGatewayForAgent).toHaveBeenCalledWith('builder-conn', 'builder', 'session.create', {
+      title: 'Doc',
+      source: 'desktop',
+      profile: 'backend-builder'
+    })
+  })
 })
 
 describe('connection-aware plugin host APIs', () => {
