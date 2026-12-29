@@ -159,6 +159,29 @@ class TestEmailAdapterSecretScope(unittest.TestCase):
         finally:
             ss.reset_secret_scope(token)
 
+    def test_scoped_allowlist_is_captured_at_init_not_reread_from_dispatch_context(self):
+        """The dispatch gate must use the allowlist the adapter was configured with,
+        even when the message arrives on a context without the profile secret scope
+        (executor worker thread / event-loop callback)."""
+        scoped = {
+            "EMAIL_ADDRESS": "beta@test.invalid",
+            "EMAIL_PASSWORD": "secondary-pw",
+            "EMAIL_IMAP_HOST": "imap.secondary.example",
+            "EMAIL_SMTP_HOST": "smtp.secondary.example",
+            "EMAIL_ALLOWED_USERS": "delta@test.invalid",
+        }
+        ss.set_multiplex_active(True)
+        token = ss.set_secret_scope(scoped)
+        try:
+            from gateway.config import PlatformConfig
+            from plugins.platforms.email.adapter import EmailAdapter
+            adapter = EmailAdapter(PlatformConfig(enabled=True))
+        finally:
+            ss.reset_secret_scope(token)
+
+        with patch.dict(os.environ, {"EMAIL_ALLOWED_USERS": "", "GATEWAY_ALLOWED_USERS": ""}, clear=False):
+            self.assertTrue(adapter._sender_accepted("delta@test.invalid", {"sender_authenticated": True}))
+
 
 class TestEmailAdapterUnscopedUnderMultiplex(unittest.TestCase):
     """The DEFAULT profile's adapter constructs UNSCOPED under multiplexing.

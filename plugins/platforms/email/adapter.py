@@ -522,6 +522,12 @@ class EmailAdapter(BasePlatformAdapter):
         # Pin Authentication-Results to the operator's receiving MTA. With sender auth on, an absent pin fails
         # closed for EVERY sender rather than trusting a sender-supplied result header; connect() warns once per account.
         self._authserv_id = (extra.get("authserv_id", "") or _get_secret("EMAIL_AUTHSERV_ID", "")).strip().lower()
+        # Allowlists are part of the adapter's configuration, read once at construction while the
+        # profile secret scope is installed: the dispatch gate can run in an executor/loop callback
+        # context without that scope, where a live read came back empty and dropped listed senders.
+        self._allowed_users_raw = _get_secret("EMAIL_ALLOWED_USERS", "")
+        self._gateway_allowed_users_raw = _get_secret("GATEWAY_ALLOWED_USERS", "")
+        self._allow_all_users = self._allow_all_senders()
         self._seen_uids: set = set()
         self._seen_uids_max: int = 2000   # cap to prevent unbounded memory growth
         self._poll_task: Optional[asyncio.Task] = None
@@ -833,10 +839,10 @@ class EmailAdapter(BasePlatformAdapter):
         if _is_automated_sender(sender_addr, {}):
             logger.debug("[Email] Dropping automated sender at dispatch: %s", sender_addr)
             return False
-        allowed_raw = _get_secret("EMAIL_ALLOWED_USERS", "").strip()
+        allowed_raw = self._allowed_users_raw.strip()
         # Parsed like the gateway's allowlists (JSON list literals included), or '["alice"]' would dodge the guard below.
         listed = set()
-        for raw in (allowed_raw, _get_secret("GATEWAY_ALLOWED_USERS", "")):
+        for raw in (allowed_raw, self._gateway_allowed_users_raw):
             raw = decode_json_list_literal(raw)
             listed.update(str(a).strip().translate(_ASCII_LOWER) for a in (raw if isinstance(raw, list) else str(raw).split(","))
                           if str(a).strip())
@@ -852,7 +858,7 @@ class EmailAdapter(BasePlatformAdapter):
             # Approved pairings grant access too, and only the gateway's own check sees them. Its verdict also decides
             # open access: GATEWAY_ALLOW_ALL_USERS beside a GATEWAY_ALLOWED_USERS list grants a stranger nothing there.
             verdict = self._is_sender_authorized(sender_addr, "dm", sender_addr)
-            granted = verdict if verdict is not None else (not allowed_raw and self._allow_all_senders())
+            granted = verdict if verdict is not None else (not allowed_raw and self._allow_all_users)
         # Drop senders the gateway would neither authorize nor answer (pair/decline) before a MessageEvent (and thread
         # context) exists — otherwise a dispatch/authorization race can send a reply even though the handler returned None.
         if not granted and not self._answers_unknown_senders():
