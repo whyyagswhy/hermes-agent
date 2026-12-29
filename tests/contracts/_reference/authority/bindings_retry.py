@@ -30,14 +30,20 @@ def _client_request(request_json: str, derived: Optional[list[str]] = None) -> A
 
 def _same_create_request(saved_json: str, retry_json: str) -> bool:
     """Whether the retried create request is the stored one as the client sent it."""
-    derived = json.loads(saved_json).get("route_derived")
+    try:
+        saved = json.loads(saved_json)
+    except (TypeError, ValueError):
+        return False
+    if not isinstance(saved, dict):
+        return False
+    derived = saved.get("route_derived")
     if _client_request(saved_json, derived) == _client_request(retry_json, derived):
         return True
     retry = json.loads(retry_json)
     if retry.get("model_requested") == retry.get("model"):
         retry.pop("model_requested", None)
         retry.pop("route_derived", None)
-    return bool(json.loads(saved_json) == retry)
+    return bool(saved == retry)
 
 
 def _kept(name: str, rules: Mapping[str, Any]) -> bool:

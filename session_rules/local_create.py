@@ -86,7 +86,13 @@ def _changed_request_fields(saved_json: str, retry_json: str) -> list[str]:
     """The keys whose values differ between the frozen request and the retry, as
     ``same_create_request`` compares them; empty when it matches. Names only: a value may be
     a credential, and the refusal that carries them is logged and framed to the client."""
-    saved_raw, retry_raw = json.loads(saved_json), json.loads(retry_json)
+    try:
+        saved_raw = json.loads(saved_json)
+    except (TypeError, ValueError):
+        return ['request']
+    if not isinstance(saved_raw, dict):
+        return ['request']
+    retry_raw = json.loads(retry_json)
     derived = saved_raw.get('route_derived')
     saved = client_request(saved_json, derived)
     retry = client_request(retry_json, derived)
