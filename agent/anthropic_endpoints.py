@@ -91,6 +91,18 @@ def _model_name_is_deepseek_thinking(model: str | None) -> bool:
     return bool(name) and name.startswith(_DEEPSEEK_THINKING_MODEL_PREFIXES)
 
 
+_ZAI_ANTHROPIC_HOSTS = ("api.z.ai", "open.bigmodel.cn")
+
+
+def _is_zai_anthropic_endpoint(base_url: str | None) -> bool:
+    """Z.AI / BigModel's Anthropic-compatible route, pinned to the ``/anthropic`` path: the same
+    hosts also serve OpenAI-compatible endpoints (``/api/paas/v4``, ``/api/coding/paas/v4``) with a
+    different thinking contract."""
+    if not any(base_url_host_matches(base_url or "", host) for host in _ZAI_ANTHROPIC_HOSTS):
+        return False
+    return urlparse(_normalize_base_url_text(base_url)).path.rstrip("/").endswith(("/anthropic", "/anthropic/v1"))
+
+
 def _is_deepseek_anthropic_endpoint(base_url: str | None) -> bool:
     """DeepSeek's ``/anthropic`` route. In thinking mode DeepSeek requires prior-turn ``thinking``
     blocks to round-trip while the generic third-party path strips them; its blocks are unsigned,

@@ -15,7 +15,7 @@ from agent.anthropic_endpoints import _is_nous_portal_endpoint
 from agent.anthropic_thinking_policy import anthropic_thinking_route, route_replays_prior_thinking
 from session_rules.replay_blocks import without_closed_summary_reasoning
 
-_SIGNED_ROUTES = ("native", "minimax")  # routes that verify thinking signatures (anthropic_thinking_route)
+_SIGNED_ROUTES = ("native", "minimax", "zai")  # routes that verify thinking signatures (anthropic_thinking_route)
 
 logger = logging.getLogger(__name__)
 
