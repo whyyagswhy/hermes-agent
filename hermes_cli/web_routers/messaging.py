@@ -159,6 +159,28 @@ def _require_platform(platform_id: str) -> dict[str, Any]:
     return entry
 
 
+def _plugin_platform_configured(platform_id: str, plat_cfg: dict[str, Any]) -> bool:
+    """The platform plugin's own connected check on this profile's saved block (``configured`` /
+    ``config_connected`` / ``validate_config``), asked inside the profile scope the request holds:
+    a plugin may store its credentials itself (an app-pairing file) instead of the profile's .env."""
+    try:
+        from gateway.config import PlatformConfig
+        from gateway.platform_registry import platform_registry
+
+        entry = platform_registry.get(platform_id)
+        if entry is None:
+            return False
+        saved = PlatformConfig.from_dict(plat_cfg) if plat_cfg else PlatformConfig()
+        saved.enabled = True  # a copy: asking never turns the saved block on
+        if entry.config_connected_fn is not None:
+            return bool(entry.config_connected_fn(saved))
+        check = entry.is_connected if entry.is_connected is not None else entry.validate_config
+        return False if check is None else bool(check(saved))
+    except Exception:  # health: allow BLE001 -- one plugin's failed check must not blank the page
+        _log.debug("Profile-scoped configured check for %s failed", platform_id, exc_info=True)
+        return False
+
+
 def _platform_enablement(
     platform_id: str, entry: dict[str, Any], env_on_disk: dict[str, str], scoped: bool,
     source_keys: Collection[str] = (), read_config: Optional[Callable[[], Any]] = None,
@@ -179,6 +201,8 @@ def _platform_enablement(
             if status is not None:
                 enabled, configured = status  # token-free built-in: nothing to judge but the gateway's verdict
             else:
+                if not configured:
+                    configured = _plugin_platform_configured(platform_id, plat_cfg)
                 # Setup writes credentials without a platforms entry; explicit disable wins.
                 raw_enabled = plat_cfg.get("enabled")
                 enabled = False if raw_enabled is False else bool(raw_enabled) or configured
