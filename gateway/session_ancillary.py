@@ -209,6 +209,32 @@ async def attach_file(connection, ref, params):
         ) from exc
     except OSError as exc:
         raise AuthorityRefusal('storage_unavailable') from exc
+    # A Mobile photo pick arrives through this non-image RPC: stage an admitted image under the
+    # image path and queue it for the next plain submit, so the model receives the pixels instead
+    # of an @file: reference. ``image.attach_bytes`` remains the explicit-attachments clients' path.
+    if not connection.explicit_attachments_client():
+        from gateway.session_images import _discard, stage_file_attach_image
+        from gateway.session_ingress_media import _ATTACHMENT_LIMIT
+        image = await asyncio.to_thread(stage_file_attach_image, connection, stored)
+        if image is not None:
+            if ref.session_id not in connection.subscriptions:
+                await asyncio.to_thread(_discard, image['path'])
+                if uploaded:
+                    await asyncio.to_thread(stored.unlink, missing_ok=True)
+                raise AuthorityRefusal('permission_denied', **SUBSCRIPTION_REQUIRED)
+            staged = connection.staged_images.setdefault(ref.session_id, [])
+            if len(staged) >= _ATTACHMENT_LIMIT:
+                await asyncio.to_thread(_discard, image['path'])
+                if uploaded:
+                    await asyncio.to_thread(stored.unlink, missing_ok=True)
+                raise AuthorityRefusal('invalid_params')
+            staged.append({'path': image['path'], 'mime': image['mime']})
+            if uploaded:
+                await asyncio.to_thread(stored.unlink, missing_ok=True)
+            ref_path = image['path']
+            return {'attached': True, 'name': stored.name, 'path': ref_path, 'ref_path': ref_path,
+                    'ref_text': f'@image:{server._format_ref_value(ref_path)}',  # ty: ignore[missing-attribute]
+                    'uploaded': uploaded}
     # A lane's workspace is its live terminal cwd, not a frozen launch cwd: a relative ref names
     # another file once that moves, an absolute one is refused by the expansion instead.
     ref_path = server._attachment_ref_path(session, stored) if policy is not None else str(stored)

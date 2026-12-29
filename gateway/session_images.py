@@ -45,18 +45,21 @@ def _discard(path):
 
 
 def _stage(directory, params):
-    from tui_gateway.prompt_attachments import (
-        _ATTACH_BYTES_MAX_BYTES, _decode_attach_base64, _sniff_image_ext, stage_image_bytes,
-    )
+    from tui_gateway.prompt_attachments import _ATTACH_BYTES_MAX_BYTES, _decode_attach_base64
     try:
         data = _decode_attach_base64(params.get('content_base64') or params.get('data') or '',
                                      mime_prefix='image/', max_bytes=_ATTACH_BYTES_MAX_BYTES)
     except OverflowError as exc:
         raise AuthorityRefusal('invalid_params') from exc
+    hint = params.get('ext', '').strip().lower().lstrip('.')
+    return _stage_bytes(directory, data, params.get('filename') or (f'x.{hint}' if hint else ''))
+
+
+def _stage_bytes(directory, data, filename=''):
+    from tui_gateway.prompt_attachments import _sniff_image_ext, stage_image_bytes
     if not data:
         raise AuthorityRefusal('invalid_params')
-    hint = params.get('ext', '').strip().lower().lstrip('.')
-    ext = _sniff_image_ext(data, params.get('filename') or (f'x.{hint}' if hint else ''))
+    ext = _sniff_image_ext(data, filename)
     if ext == '.bmp' and data.startswith(b'BM'):
         # Clients offer BMP, but admission takes only the types every provider accepts.
         from agent.image_routing import _transcode_to_png
@@ -73,6 +76,31 @@ def _stage(directory, params):
         raise AuthorityRefusal('storage_unavailable') from exc
     return {'attached': True, 'path': str(path), 'mime': mime, 'name': path.name,
             'count': 1, 'remainder': '', 'text': f'[User attached image: {path.name}]', 'bytes': len(data)}
+
+
+def stage_file_attach_image(connection, path):
+    """Stage a file an attach RPC received under the profile image cache when it is an admitted
+    image (Mobile's photo pick arrives through ``file.attach``); None leaves non-image files on
+    the ``@file:`` path."""
+    from gateway.session_ingress_media import sniff_image_mime
+    from tui_gateway.prompt_attachments import _ATTACH_BYTES_MAX_BYTES
+    try:
+        with Path(path).open('rb') as source:
+            data = source.read(_ATTACH_BYTES_MAX_BYTES + 1)
+    except OSError:
+        return None
+    if not data or len(data) > _ATTACH_BYTES_MAX_BYTES:
+        return None
+    if sniff_image_mime(data) is None and not data.startswith(b'BM'):
+        return None
+    from hermes_constants import get_hermes_dir
+    directory = get_hermes_dir('cache/images', 'image_cache', home=Path(connection.authority.profile_id))
+    try:
+        return _stage_bytes(directory, data)
+    except AuthorityRefusal as exc:
+        if exc.reason != 'invalid_params':
+            raise
+        return None
 
 
 
