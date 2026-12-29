@@ -112,6 +112,47 @@ def test_inline_encrypted_reasoning_replays_byte_exact(tmp_path, monkeypatch):
         assert _SECRET not in text
 
 
+@pytest.mark.parametrize(
+    "sealed",
+    [
+        'fugu-r1:[{"type":"reasoning","id":"rs_0abc123","summary":[],'
+        '"encrypted_content":"i6n9c:gAAAAAB' + "Zm9vYmFy-_" * 40 + '"}]',
+        '[{"type":"reasoning","id":"rs_0abc123","summary":[],'
+        '"encrypted_content":"i6n9c:gAAAAAB' + "Zm9vYmFy-_" * 40 + '"}]',
+        '{"type":"reasoning.text","text":"internal","signature":"sig:gAAAAAB' + "Zm9vYmFy-_" * 40 + '"}',
+    ],
+)
+def test_inline_signed_reasoning_envelope_replays_byte_exact(tmp_path, monkeypatch, sealed):
+    """A relay that inlines a provider-signed reasoning item in a new envelope (Fugu's
+    ``fugu-r1:[...]`` encrypted_content item) must replay byte-exact; its Fernet-shaped body is
+    not a leaked credential. The readable prefix beside it is still redacted."""
+    monkeypatch.setattr("agent.redact._REDACT_ENABLED", True, raising=False)
+    source = _Msg(
+        reasoning_content=f"{_THOUGHT}\n\n{sealed}",
+        reasoning_details=[{"type": "reasoning.text", "text": f"{_THOUGHT}\n\n{sealed}"}],
+    )
+    stored, _rows = _persist(tmp_path, build_assistant_message(_Agent(), source, "stop"))
+    for text in (stored["reasoning_content"], stored["reasoning_details"][0]["text"]):
+        assert text.endswith(sealed)
+        assert _SECRET not in text
+
+
+def test_signed_reasoning_field_does_not_exempt_readable_siblings(tmp_path, monkeypatch):
+    """Only the signed field's value is replay material; readable sibling fields and items stay redacted."""
+    monkeypatch.setattr("agent.redact._REDACT_ENABLED", True, raising=False)
+    token = "gAAAAAB" + "Zm9vYmFy-_" * 40
+    sealed = (
+        f'[{{"type":"reasoning","summary":"{_SECRET}","encrypted_content":"{token}"}},'
+        f'{{"type":"reasoning.summary","summary":"{_SECRET}"}}]'
+    )
+    source = _Msg(reasoning_content=sealed,
+                  reasoning_details=[{"type": "reasoning.text", "text": sealed}])
+    stored, _rows = _persist(tmp_path, build_assistant_message(_Agent(), source, "stop"))
+    for text in (stored["reasoning_content"], stored["reasoning_details"][0]["text"]):
+        assert token in text
+        assert _SECRET not in text
+
+
 def test_bare_encrypted_marker_does_not_exempt_readable_text(tmp_path, monkeypatch):
     """The exemption covers a recognized sealed block only: a model mentioning the marker in
     readable reasoning, then quoting a credential, must still have the credential masked."""

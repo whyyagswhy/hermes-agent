@@ -93,19 +93,40 @@ def _redact_unsigned_detail(detail: Any) -> Any:
 
 
 # Chat-completions relays of Responses models (Venice, #157091) inline the signed reasoning item in
-# plain ``reasoning_content`` as ``__ENCRYPTED_REASONING__id=rs_…`` + ciphertext; the provider
-# verifies it on replay, and its ``gAAAA…`` body matches the Fernet token pattern. Only a whole
-# recognized block is exempt: a bare marker mentioned in readable text is ordinary text.
+# plain ``reasoning_content`` as ``__ENCRYPTED_REASONING__id=rs_…`` + ciphertext; other relays
+# inline a JSON reasoning item carrying ``encrypted_content`` / ``signature`` (Fugu, #179310). The
+# provider verifies it on replay, and its ``gAAAA…`` body matches the Fernet token pattern. Only a
+# whole recognized sealed block or the signed field's own value is exempt: a bare marker mentioned
+# in readable text, or readable sibling fields around the blob, are still redacted.
 _ENCRYPTED_REASONING_BLOCK = re.compile(
     r"(__ENCRYPTED_REASONING__id=rs_[A-Za-z0-9_-]+\s*gAAAA[A-Za-z0-9_=-]+)")
+_SIGNED_REASONING_FIELD = re.compile(
+    r'"(?:encrypted_content|signature|thought_signature|redacted_thinking)"\s*:\s*"(?:[^"\\]|\\.)*"')
+
+
+def _sealed_reasoning_spans(text: str) -> list[tuple[int, int]]:
+    """Spans of provider-signed reasoning payloads carried inline in the text."""
+    spans = [m.span() for m in _ENCRYPTED_REASONING_BLOCK.finditer(text)]
+    spans.extend(m.span() for m in _SIGNED_REASONING_FIELD.finditer(text))
+    return spans
 
 
 def _redact_reasoning_text(text: str) -> str:
     """Redact readable reasoning; inline encrypted-reasoning blocks are replay material, kept byte-exact."""
     from agent.redact import redact_sensitive_text
-    parts = _ENCRYPTED_REASONING_BLOCK.split(text)
-    # split() with one capture group alternates readable text (even) and sealed blocks (odd).
-    return "".join(p if i % 2 else redact_sensitive_text(p) for i, p in enumerate(parts))
+    spans = sorted(_sealed_reasoning_spans(text))
+    if not spans:
+        return redact_sensitive_text(text)
+    parts: list[str] = []
+    cursor = 0
+    for start, end in spans:
+        if start < cursor:
+            continue
+        parts.append(redact_sensitive_text(text[cursor:start]))
+        parts.append(text[start:end])
+        cursor = end
+    parts.append(redact_sensitive_text(text[cursor:]))
+    return "".join(parts)
 
 
 def redact_reasoning_fields(msg: dict) -> None:
