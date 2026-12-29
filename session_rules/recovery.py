@@ -491,8 +491,11 @@ def project_partial_batches(messages: list[dict], *, include_empty: bool = False
         _DB_PERSISTED_MARKER, _is_codex_interim, tool_call_id_variants, tool_result_id_variants,
     )
 
+    from session_rules.tool_result_order import move_interposed_assistants_past_results
+
+    messages, repaired_mid_batch = move_interposed_assistants_past_results(messages)
     projected = []
-    repairs = 0
+    repairs = repaired_mid_batch
     cursor = 0
     i = 0
     n = len(messages)

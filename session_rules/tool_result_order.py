@@ -20,6 +20,68 @@ from __future__ import annotations
 from typing import Any, Optional
 
 
+def move_interposed_assistants_past_results(messages: list[dict]) -> tuple[list[dict], int]:
+    """Move no-tool assistant rows that landed inside a tool batch past the batch's results.
+
+    A delivery mirror (``hermes send``) writes an assistant row while a batch is still running, so
+    later results are saved behind it. The contiguous run every later pass scans then ends early,
+    projecting or dropping results that were already recorded. Moving those rows behind the batch
+    keeps each result under its call, which strict providers require anyway.
+    """
+    from session_rules.plain_batches import plain_run_end
+    from session_rules.recovery import (
+        _matching_call_indices, _run_ownership, accepted_call_hits,
+    )
+    from session_rules.turns import TOOL_CALL_UIDS, _is_codex_interim, ordered_tool_call_uids
+
+    moved_rows = 0
+    reordered: list[dict] = []
+    index = 0
+    while index < len(messages):
+        msg = messages[index]
+        if not (isinstance(msg, dict) and msg.get("role") == "assistant" and msg.get("tool_calls")
+                and not _is_codex_interim(msg) and not plain_run_end(messages, index)):
+            reordered.append(msg)
+            index += 1
+            continue
+        calls = list(msg["tool_calls"])
+        call_uids = ordered_tool_call_uids(calls, msg.get(TOOL_CALL_UIDS))
+        g_vars, g_uids, g_pids, g_names, *_ = _run_ownership(calls, call_uids, ())
+        results: list[dict] = []
+        moved: list[dict] = []
+        interposed: list[dict] = []
+        cursor = index + 1
+        while cursor < len(messages):
+            row = messages[cursor]
+            role = row.get("role") if isinstance(row, dict) else None
+            if role == "tool":
+                hits = _matching_call_indices(
+                    row, g_vars, g_uids, call_primary_ids=g_pids, call_names=g_names,
+                )
+                if not accepted_call_hits(row, hits, g_vars, g_uids, call_names=g_names):
+                    break
+                results.append(row)
+                moved.extend(interposed)
+                interposed = []
+                cursor += 1
+            elif role == "assistant" and not row.get("tool_calls") and not _is_codex_interim(row):
+                interposed.append(row)
+                cursor += 1
+            else:
+                break
+        if not moved:
+            reordered.append(msg)
+            index += 1
+            continue
+        reordered.append(msg)
+        reordered.extend(results)
+        reordered.extend(moved)
+        reordered.extend(interposed)
+        moved_rows += len(moved)
+        index = cursor
+    return reordered, moved_rows
+
+
 def drop_stray_tool_results(messages: list[dict]) -> tuple[list[dict], int]:
     """Pass 1: drop tool results not following a known assistant tool call. Consumes the whole
     alias group (call_id/id/response_item_id/composite) so a duplicate keyed on a sibling
