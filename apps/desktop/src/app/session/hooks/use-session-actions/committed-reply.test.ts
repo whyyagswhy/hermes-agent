@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 
-import { type ChatMessage, chatMessageText } from '@/lib/chat-messages'
+import { appendAssistantTextPart, type ChatMessage, chatMessageText } from '@/lib/chat-messages'
 
+import { livePlaceOnCommittedPage } from './committed-reply'
 import { overlayConcurrentMessageChanges } from './utils'
 
 const tool = { type: 'tool-call', toolCallId: 'call-1', toolName: 'terminal', args: {}, argsText: '{}', result: 'ok' }
@@ -120,5 +121,29 @@ describe('a reconnect page that stores a plain reply the live row is still short
       ['17-assistant', 'A8x unrelated reply'],
       ['assistant-stream-9-1', 'A8']
     ])
+  })
+
+  // The live row streamed more boundary whitespace than the stored reply keeps,
+  // so the adopted tail ends in the stored reply's coordinates and the next
+  // sentence keeps its head.
+  it('keeps the head of a stamped delta after boundary whitespace differs', () => {
+    const storedText = 'Done.\nMorning! One note'
+    const live = stream('Done.\n\n')
+    const stored: ChatMessage = {
+      id: '17-assistant',
+      role: 'assistant',
+      rowId: 17,
+      parts: [{ type: 'text', text: storedText, sourceRowId: 17 }]
+    }
+    const placed = livePlaceOnCommittedPage([page[0], stored], message => message.id === stored.id, live, [
+      prompt,
+      live
+    ])
+
+    expect(placed?.row.id).toBe('assistant-stream-9-1')
+
+    const parts = appendAssistantTextPart(placed!.row.parts, ' Next.', undefined, storedText.length)
+
+    expect(chatMessageText({ ...placed!.row, parts })).toBe(`${storedText} Next.`)
   })
 })

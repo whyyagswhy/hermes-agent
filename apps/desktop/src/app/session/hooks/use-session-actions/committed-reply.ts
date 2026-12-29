@@ -285,12 +285,13 @@ function adoptStoredReply(live: ChatMessage, stored: ChatMessage): ChatMessage {
   const tail = parts.at(-1)
   const covered = tail?.type === 'text' ? storedTailPast(rawText([tail]), rawTextAfterLastTool(live.parts)) : ''
 
-  // The live row's raw text is what the stream sent of this segment, so the
-  // covered tail ends at that offset plus its own length.
+  // The covered tail runs to the end of the stored reply, so its end stays in
+  // the stored reply's coordinates whatever boundary whitespace the live row
+  // streamed.
   if (tail && covered) {
     parts[parts.length - 1] = {
       ...tail,
-      storedTail: { end: rawText(live.parts).length + covered.length, text: covered }
+      storedTail: { end: rawText(stored.parts).length, text: covered }
     }
   }
 
