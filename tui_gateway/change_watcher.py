@@ -805,13 +805,15 @@ def _pairing_roots(home: Path) -> list:
     return roots
 
 
-# Newest outbox-envelope mtime EVER seen per served home (monotone): a drain empties the outbox,
-# and falling back to None would fire a spurious pending event after every drain.
-_bot_relay_outbox_seen: dict[Path, int] = {}
+# Pending outbox-envelope names and mtimes last seen per served home, with a monotone generation
+# counter moved whenever an envelope becomes pending. A drain empties the outbox and must not fire
+# a spurious event; a newly queued envelope must fire regardless of its mtime (rename preserves the
+# source mtime, clock steps can go backwards, and coarse filesystems can reuse the same timestamp).
+_bot_relay_outbox_seen: dict[Path, tuple[dict[str, int], int]] = {}
 
 
 def _bot_relay_outbox_sig():
-    """Newest mtime across pending bot-relay outbox envelopes (monotone), per served home. Written by the
+    """Monotone pending-envelope generation per served home. Written by the
     AGENT process, so the files are the only shared signal; the Desktop reacts with a debounced drain.
     Every served home counts: a Desktop reaches all of a machine's profiles over one connection.
 
@@ -824,11 +826,25 @@ def _bot_relay_outbox_sig():
     from bots.relay import OUTBOX_DIR, relay_root
     homes = {_resolve_path_cached(home): home for home in (*_served_skin_roots(), _watcher_home())}
     for resolved, home in homes.items():
-        with contextlib.suppress(OSError):
-            for entry in (relay_root(home) / OUTBOX_DIR).iterdir():
-                if entry.name.endswith(".json") and (mtime := _watcher_mtime_ns(entry)):
-                    _bot_relay_outbox_seen[resolved] = max(_bot_relay_outbox_seen.get(resolved, 0), mtime)
-    return dict(_bot_relay_outbox_seen) or None
+        try:
+            entries = list((relay_root(home) / OUTBOX_DIR).iterdir())
+        except OSError:
+            continue
+        pending: dict[str, int] = {}
+        for entry in entries:
+            if not entry.name.endswith(".json"):
+                continue
+            mtime = _watcher_mtime_ns(entry)
+            if mtime is None:
+                break
+            pending[entry.name] = mtime
+        else:
+            seen, generation = _bot_relay_outbox_seen.get(resolved, ({}, 0))
+            if any(seen.get(name) != mtime for name, mtime in pending.items()):
+                generation += 1
+            if pending or resolved in _bot_relay_outbox_seen:
+                _bot_relay_outbox_seen[resolved] = (pending, generation)
+    return {resolved: generation for resolved, (_, generation) in _bot_relay_outbox_seen.items()} or None
 
 
 def _room_rows_sig(target, placement, _path, _mtime) -> tuple[dict, bool]:

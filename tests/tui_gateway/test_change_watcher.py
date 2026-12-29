@@ -670,3 +670,25 @@ def test_a_skill_installed_in_another_sessions_repo_broadcasts_skills_changed(wa
 
 def test_projects_sig_omits_profiles_with_no_store(watcher_home):
     assert server._projects_sig() == {}
+
+
+@pytest.mark.parametrize("poll_after_drain", [True, False])
+def test_backdated_envelope_moved_into_outbox_fires_pending(watcher_home, poll_after_drain):
+    home, events = watcher_home
+    outbox = home / "bot_relay" / "outbox"
+    outbox.mkdir(parents=True)
+    first = outbox / ("e" * 32 + ".json")
+    first.write_text("{}")
+    server._broadcast_watched_changes(now=0.0)
+
+    staged = home / ("f" * 32 + ".json")
+    staged.write_text("{}")
+    older_ns = first.stat().st_mtime_ns - 2_000_000_000
+    os.utime(staged, ns=(older_ns, older_ns))
+    first.unlink()
+    if poll_after_drain:
+        server._broadcast_watched_changes(now=10.0)
+
+    staged.rename(outbox / staged.name)
+    server._broadcast_watched_changes(now=20.0)
+    assert _event_payloads(events, "bot_relay.outbox.pending") == [{}]
