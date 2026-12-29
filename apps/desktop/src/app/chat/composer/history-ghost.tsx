@@ -264,11 +264,19 @@ export function HistoryGhost({
       overlay.style[key] = computed[key]
     }
 
-    overlay.style.left = `${editor.offsetLeft + editor.clientLeft}px`
-    overlay.style.top = `${editor.offsetTop + editor.clientTop}px`
-    overlay.style.width = `${editor.clientWidth}px`
-    overlay.style.height = `${editor.clientHeight}px`
-    overlay.scrollTop = editor.scrollTop
+    const syncLayout = () => {
+      overlay.style.left = `${editor.offsetLeft + editor.clientLeft}px`
+      overlay.style.top = `${editor.offsetTop + editor.clientTop}px`
+      overlay.style.width = `${editor.clientWidth}px`
+      overlay.style.height = `${editor.clientHeight}px`
+      overlay.scrollTop = editor.scrollTop
+    }
+
+    syncLayout()
+    // The composer narrows while a turn runs (busy controls take a row), so the
+    // overlay must follow the editor's box or the suggestion spills past its clip.
+    const resizeObserver = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(syncLayout)
+    resizeObserver?.observe(editor)
 
     // The suggestion stays on the caret's line, clipped at the edge as in a
     // terminal. Where it cannot start there, it is not shown, nor taken.
@@ -288,7 +296,10 @@ export function HistoryGhost({
 
     editor.addEventListener('scroll', sync)
 
-    return () => editor.removeEventListener('scroll', sync)
+    return () => {
+      resizeObserver?.disconnect()
+      editor.removeEventListener('scroll', sync)
+    }
   }, [editorRef, ghost])
 
   if (!ghost) {

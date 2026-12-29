@@ -295,6 +295,42 @@ it('clears a painted suffix and releases Right arrow and Tab when autopredict is
   expect(editor.textContent).toBe('priv')
 })
 
+it('keeps the suggestion clipped to the editor when the composer narrows mid-typing', async () => {
+  vi.spyOn(Element.prototype, 'getClientRects').mockReturnValue([new DOMRect()] as unknown as DOMRectList)
+  const callbacks = new Map<Element, ResizeObserverCallback>()
+  class TestResizeObserver {
+    constructor(private readonly callback: ResizeObserverCallback) {}
+    observe(target: Element) {
+      callbacks.set(target, this.callback)
+    }
+    unobserve(target: Element) {
+      callbacks.delete(target)
+    }
+    disconnect() {}
+  }
+  vi.stubGlobal('ResizeObserver', TestResizeObserver)
+  render(<Composer gateway={autopredictGateway(['private suffix'])} />)
+  const editor = screen.getByRole('textbox')
+  let width = 320
+  Object.defineProperty(editor, 'clientWidth', { configurable: true, get: () => width })
+  editor.focus()
+  editor.textContent = 'priv'
+  window.getSelection()!.collapse(editor.firstChild, 4)
+  await nextFrame()
+  await nextFrame()
+  const overlay = document.querySelector('[data-slot="composer-history-ghost"]') as HTMLElement | null
+  expect(overlay).not.toBeNull()
+  expect(overlay!.style.width).toBe('320px')
+
+  // The running-turn buttons narrow the editor while the suggestion is painted.
+  width = 200
+  const callback = callbacks.get(editor)
+  expect(callback).toBeDefined()
+  act(() => callback!([{ target: editor } as unknown as ResizeObserverEntry], null as unknown as ResizeObserver))
+  expect(overlay!.style.width).toBe('200px')
+  vi.unstubAllGlobals()
+})
+
 it('skips the history fetch while off and paints again once switched back on', async () => {
   setComposerAutopredict(false)
   const gateway = autopredictGateway(['private suffix'])
