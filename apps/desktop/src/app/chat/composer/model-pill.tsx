@@ -40,6 +40,23 @@ const PILL = cn(
   'text-(--ui-text-tertiary) hover:bg-(--chrome-action-hover) hover:text-foreground'
 )
 
+function shownModelSelection(
+  model: ChatBarState['model'],
+  currentModel: string,
+  currentProvider: string,
+  fastMode: boolean,
+  serviceTier: string
+) {
+  const fallbackModel = model.servingFallback?.model?.trim() || ''
+  const fallbackProvider = model.servingFallback?.provider?.trim() || ''
+  const fallbackServing = Boolean(
+    fallbackModel && (fallbackModel !== currentModel || fallbackProvider !== currentProvider)
+  )
+  return fallbackServing
+    ? { fallbackServing, fastMode: false, model: fallbackModel, provider: fallbackProvider, serviceTier: '' }
+    : { fallbackServing, fastMode, model: currentModel, provider: currentProvider, serviceTier }
+}
+
 /**
  * Composer model selector — the relocated status-bar pill. Reuses the live
  * `model.options` dropdown (`modelMenuContent`) verbatim; falls back to the
@@ -70,6 +87,14 @@ export function ModelPill({
   const currentProvider = model.provider || viewProvider
   const fastMode = useStore(view.$fast)
   const serviceTier = useStore(view.$serviceTier ?? UNKNOWN_TIER)
+  const shown = shownModelSelection(model, currentModel, currentProvider, fastMode, serviceTier)
+  const {
+    fallbackServing,
+    fastMode: shownFastMode,
+    model: shownModel,
+    provider: shownProvider,
+    serviceTier: shownServiceTier
+  } = shown
   const reasoningEffort = useStore(view.$reasoningEffort)
   const modelSource = useStore($currentModelSource)
   const runtimeId = useStore(view.$runtimeId)
@@ -149,7 +174,7 @@ export function ModelPill({
   // A `composer.modelPill` provider may override the LABEL (compact reasoning
   // label, custom naming) — the pill keeps its chrome, pin dot, and menu; only
   // the text changes, and a provider that declines leaves the core label.
-  const pillLabel = useComposerModelPillLabel({ compact, model: currentModel, reasoningEffort: reasoningEffort || '' })
+  const pillLabel = useComposerModelPillLabel({ compact, model: shownModel, reasoningEffort: reasoningEffort || '' })
 
   // Portal keeps one caret per lane: beside the Effort pill the model caret is hidden by CSS
   // (`data-caret-hidden`), never dropped from the DOM, so a narrow lane that folds Effort into
@@ -158,14 +183,14 @@ export function ModelPill({
   const label = (
     <ModelPillLabel
       compact={compact}
-      currentModel={currentModel}
-      fastMode={fastMode}
+      currentModel={shownModel}
+      fastMode={shownFastMode}
       model={model}
       pillLabel={pillLabel}
       pinnedLabel={copy.modelPinned}
       pinnedOverride={pinnedOverride}
       runtimeId={runtimeId}
-      serviceTier={serviceTier}
+      serviceTier={shownServiceTier}
     />
   )
 
@@ -178,8 +203,8 @@ export function ModelPill({
       )
     : PILL
 
-  const baseTitle = currentProvider
-    ? copy.modelTitle(providerDisplayName(currentProvider), currentModel || copy.modelNone)
+  const baseTitle = shownProvider
+    ? copy.modelTitle(providerDisplayName(shownProvider), shownModel || copy.modelNone)
     : copy.switchModel
 
   const title = pinnedOverride ? `${baseTitle} — ${copy.modelPinned}` : baseTitle

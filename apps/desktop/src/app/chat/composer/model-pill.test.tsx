@@ -169,6 +169,45 @@ describe('ModelPill per-surface model label', () => {
   })
 })
 
+describe('ModelPill serving fallback', () => {
+  it('shows the fallback model that served the last turn instead of the failed primary', () => {
+    setCurrentModel('primary/model')
+    $activeSessionId.set('live-fallback')
+
+    render(
+      <ModelPill
+        disabled={false}
+        model={modelState({
+          model: 'gpt-6.3-astra',
+          provider: 'custom',
+          servingFallback: { model: 'claude-opus-5-5', provider: 'anthropic' }
+        })}
+      />
+    )
+
+    expect(screen.getByText(formatModelPillLabel('claude-opus-5-5', { fastMode: false }))).toBeTruthy()
+    expect(screen.queryByText(formatModelPillLabel('gpt-6.3-astra', { fastMode: false }))).toBeNull()
+  })
+
+  it('keeps the selected model when the reported fallback matches it', () => {
+    setCurrentModel('claude-opus-5-5')
+    $activeSessionId.set('live-fallback')
+
+    render(
+      <ModelPill
+        disabled={false}
+        model={modelState({
+          model: 'claude-opus-5-5',
+          provider: 'anthropic',
+          servingFallback: { model: 'claude-opus-5-5', provider: 'anthropic' }
+        })}
+      />
+    )
+
+    expect(screen.getByText(formatModelPillLabel('claude-opus-5-5', { fastMode: false }))).toBeTruthy()
+  })
+})
+
 // #49340: long model names ("DeepSeek V4 Flash · Med") were truncated with a
 // finite `max-w-*` cap even when the composer row had room to spare. The pill
 // now sizes to its content and only gives width back (shrink + min-w-0) under

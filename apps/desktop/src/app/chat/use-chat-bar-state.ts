@@ -65,6 +65,7 @@ export function useChatBarState({
   const supportsFast = caps ? Boolean(caps.fast) : undefined
   const supportsUltrafast = caps ? Boolean(caps.ultrafast) : undefined
   const contextWindow = caps?.context_window
+  const servingFallback = modelOptionsQuery.data?.serving_fallback ?? null
 
   return useMemo<ChatBarState>(
     () => ({
@@ -77,6 +78,7 @@ export function useChatBarState({
         modelMenuContent,
         quickModels,
         reasoningMenuContent,
+        servingFallback,
         supportsFast,
         supportsReasoning,
         supportsUltrafast
@@ -98,6 +100,7 @@ export function useChatBarState({
       modelMenuContent,
       quickModels,
       reasoningMenuContent,
+      servingFallback,
       supportsFast,
       supportsReasoning,
       supportsUltrafast

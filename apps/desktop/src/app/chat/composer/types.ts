@@ -38,6 +38,8 @@ export interface ChatBarState {
     supportsUltrafast?: boolean
     /** This account's budget for a `…-900k` large-context pick (`capabilities.context_window`). */
     contextWindow?: null | number
+    /** The model that actually served the last turn after a turn-scoped fallback. */
+    servingFallback?: null | { model: string; provider: string }
   }
   tools: { enabled: boolean; label: string; suggestions?: ContextSuggestion[] }
   voice: { enabled: boolean; active: boolean }
