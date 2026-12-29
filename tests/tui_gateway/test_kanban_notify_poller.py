@@ -348,3 +348,84 @@ class TestNotificationPollerLoopKanbanWiring:
         assert any(tid in text for text in submits), submits
         assert session["_kanban_pending"] == []
         assert session["running"] is True
+
+
+class TestKanbanDeliveryCursor:
+    """The wake cursor advances only when the chat accepts the notice (#175035)."""
+
+    @staticmethod
+    def _session(*, running: bool) -> dict:
+        import threading
+
+        return {"session_key": SESSION_KEY, "history_lock": threading.RLock(),
+                "running": running, "profile_home": ""}
+
+    @staticmethod
+    def _stub_poll(monkeypatch, sent: list, *, accepted: bool) -> None:
+        from tui_gateway import server
+
+        monkeypatch.setitem(vars(server), "_emit", lambda *args: None)
+        monkeypatch.setitem(vars(server), "_notif_submit",
+                            lambda *args, **kwargs: sent.append(args[3]) or accepted)
+
+    def test_busy_poll_keeps_cursor_until_idle_delivery(self, monkeypatch):
+        from tui_gateway import server
+
+        tid = _create_subscribed_task()
+        _complete(tid, summary="ready")
+        before = _sub_rows(tid)[0]["last_event_id"]
+        sent: list = []
+        self._stub_poll(monkeypatch, sent, accepted=True)
+
+        server._notif_poll_kanban("sid", self._session(running=True))
+
+        assert sent == []
+        assert _sub_rows(tid)[0]["last_event_id"] == before
+
+        server._notif_poll_kanban("sid", self._session(running=False))
+
+        assert len(sent) == 1 and tid in sent[0]
+        assert _sub_rows(tid)[0]["last_event_id"] > before
+
+    def test_refused_submit_rewinds_cursor_for_retry(self, monkeypatch):
+        from tui_gateway import server
+
+        tid = _create_subscribed_task()
+        _complete(tid, summary="retry me")
+        before = _sub_rows(tid)[0]["last_event_id"]
+        sent: list = []
+        self._stub_poll(monkeypatch, sent, accepted=False)
+
+        server._notif_poll_kanban("sid", self._session(running=False))
+
+        assert len(sent) == 1
+        assert _sub_rows(tid)[0]["last_event_id"] == before
+
+        sent.clear()
+        self._stub_poll(monkeypatch, sent, accepted=True)
+        server._notif_poll_kanban("sid", self._session(running=False))
+
+        assert len(sent) == 1 and tid in sent[0] and "retry me" in sent[0]
+
+    def test_completion_before_archive_cleans_up_after_delivery(self, monkeypatch):
+        from tui_gateway import server
+
+        tid = _create_subscribed_task()
+        _complete(tid, summary="shipped")
+        conn = kbc.connect()
+        try:
+            assert kb.archive_task(conn, tid)
+        finally:
+            conn.close()
+        sent: list = []
+        self._stub_poll(monkeypatch, sent, accepted=True)
+
+        server._notif_poll_kanban("sid", self._session(running=False))
+
+        assert len(sent) == 1 and "shipped" in sent[0]
+        assert len(_sub_rows(tid)) == 1, "archive cleanup must wait for the delivered completion"
+
+        server._notif_poll_kanban("sid", self._session(running=False))
+
+        assert len(sent) == 1
+        assert _sub_rows(tid) == []

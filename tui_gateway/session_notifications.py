@@ -5,6 +5,7 @@ desktop UI wiring, HUD surface note. Bodies are rebound onto server.py's globals
 from __future__ import annotations
 
 import contextlib
+import time
 from typing import Any
 
 from .method_ctx import bind_module
@@ -14,6 +15,7 @@ _session_profile_runtime_scope: Any
 _session_db: Any
 _persistence_for: Any
 _launch_home: Any
+_emit: Any
 logger: Any
 
 
@@ -693,10 +695,59 @@ def _kb_reclaim_stray_subs(_kbn, slug: str, session_key: str, stray: tuple) -> b
         return False
 
 
-def _kb_poll_board(_kb, slug: str, session_key: str, stray: tuple = (), unreclaimed: list | None = None) -> list:
+def _kb_format_event_batch(conn, slug: str, sub: dict, sub_ident: dict, events: list, task,
+                           delivery: dict | None) -> tuple[list, int]:
+    """Format one subscription's unseen events into a batch, and emit its visible status pings when ``delivery``."""
+    from hermes_cli import kanban_db_notify as _kbn
+    from gateway.kanban_watchers_notifier import diagnostic_event
+    from gateway.warning_notifications import DiagnosticText, render_notification
+    batch = []
+    end = sub["last_event_id"]
+    for ev in events:
+        if delivery is not None and batch and ev.kind == "archived":
+            break  # leave the silent archive for the poll after this batch is accepted
+        text = _format_kanban_event_text(sub, task, ev, slug)
+        if text:
+            diagnostic = diagnostic_event(ev)
+            if delivery is not None:
+                if delivery["split"] and delivery.setdefault("diagnostic", diagnostic) != diagnostic:
+                    break
+                if ev.id > sub.get("last_ping_event_id", 0):
+                    render_notification(
+                        lambda text=text: _emit("status.update", delivery["sid"],
+                                                {"kind": "process", "text": text}),
+                        platform="tui", diagnostic=diagnostic)
+                    _kbn.record_notify_ping(conn, event_id=ev.id, **sub_ident)
+            batch.append(DiagnosticText(text) if diagnostic else text)
+        end = ev.id
+    return batch, end
+
+
+def _kb_advance_delivery(_kb, _kbn, conn, slug: str, sub: dict, sub_ident: dict, batch: list, end: int,
+                         delivery: dict, texts: list) -> bool:
+    """Advance the wake cursor for a delivery poll; True means skip archive cleanup on this poll."""
+    if end == sub["last_event_id"]:
+        return True
+    if batch and not delivery["ready"]:
+        texts.extend(batch)
+        return True
+    with _kb.write_txn(conn):
+        if not _kbn._cas_cursor(conn, _kbn._sub_key(**sub_ident), end, sub["last_event_id"]).rowcount:
+            return True
+    if batch:
+        delivery["claims"].append((slug, sub_ident, sub["last_event_id"], end))
+        texts.extend(batch)
+        return True
+    return False
+
+
+def _kb_poll_board(_kb, slug: str, session_key: str, stray: tuple = (), unreclaimed: list | None = None,
+                   delivery: dict | None = None) -> list:
     """Claim + format this session's unseen events on one board. One poller per live session: the board is not opened
     writable unless it has a subscription owned by this exact session (a failed read-only probe — locked/corrupt DB —
-    falls through so delivery is preserved). A board whose stray-subscription reclaim failed lands in ``unreclaimed``."""
+    falls through so delivery is preserved). A board whose stray-subscription reclaim failed lands in ``unreclaimed``.
+    With ``delivery``, events stay unclaimed until the idle chat accepts the turn: visible status pings checkpoint
+    independently and the wake cursor moves only for a batch the chat is about to receive."""
     from hermes_cli import kanban_db_connect as _kbc
     from hermes_cli import kanban_db_notify as _kbn
     if stray and not _kb_reclaim_stray_subs(_kbn, slug, session_key, stray) and unreclaimed is not None:
@@ -719,16 +770,19 @@ def _kb_poll_board(_kb, slug: str, session_key: str, stray: tuple = (), unreclai
                 continue
             sub_ident = dict(task_id=sub["task_id"], platform=sub["platform"], chat_id=sub["chat_id"],
                              thread_id=sub.get("thread_id") or "")
-            _old, _new, events = _kbn.claim_unseen_events_for_sub(conn, kinds=_KANBAN_NOTIFY_KINDS, **sub_ident)
+            if delivery is None:
+                _, _, events = _kbn.claim_unseen_events_for_sub(conn, kinds=_KANBAN_NOTIFY_KINDS, **sub_ident)
+            else:
+                _, events = _kbn.unseen_events_for_sub(conn, kinds=_KANBAN_NOTIFY_KINDS, **sub_ident)
             if not events:
                 continue
             task = _kb.get_task(conn, sub["task_id"])
-            from gateway.kanban_watchers_notifier import diagnostic_event
-            from gateway.warning_notifications import DiagnosticText
-            for ev in events:
-                text = _format_kanban_event_text(sub, task, ev, slug)
-                if text:
-                    texts.append(DiagnosticText(text) if diagnostic_event(ev) else text)
+            batch, end = _kb_format_event_batch(conn, slug, sub, sub_ident, events, task, delivery)
+            if delivery is not None:
+                if _kb_advance_delivery(_kb, _kbn, conn, slug, sub, sub_ident, batch, end, delivery, texts):
+                    continue
+            else:
+                texts.extend(batch)
             # Unsubscribe only on archive: ``done`` is reversible in review/controller flows, so keeping the sub lets a
             # later reopen notify the same session. The claimed cursor prevents replay.
             if task and getattr(task, "status", "") == "archived":
@@ -763,7 +817,8 @@ def _collect_kanban_notifications(session: dict) -> list:
     for slug, resolved in (_kb_board_key(_kb, board_meta) for board_meta in boards):
         unique.setdefault(resolved, slug)
     stray, unreclaimed = _kb_stray_delegate_keys(session, session_key), []
-    texts = [t for slug in unique.values() for t in _kb_poll_board(_kb, slug, session_key, stray, unreclaimed)]
+    texts = [t for slug in unique.values()
+             for t in _kb_poll_board(_kb, slug, session_key, stray, unreclaimed, session.get("_kanban_delivery"))]
     if stray and not unreclaimed:
         session["_kanban_stray_keys"] = ()  # every board is clean; stop probing
     return texts
@@ -775,33 +830,53 @@ def _notif_poll_kanban(sid: str, session: dict) -> None:
 
 
 def _notif_poll_kanban_scoped(sid: str, session: dict) -> None:
-    """One kanban poll: emit new texts, buffer them, and run the buffered batch as a turn if idle. Events are
-    cursor-claimed (never re-queued), so they wait in the buffer instead of dropping the agent turn."""
+    """One kanban poll: checkpoint visible status independently of agent admission; the board owns retries until the
+    idle chat accepts a turn."""
+    from gateway.warning_notifications import DiagnosticText, warning_notifications_enabled
+    from hermes_cli import kanban_db_connect as kbc, kanban_db_notify as notify
+
+    split = not warning_notifications_enabled("tui")
+    claims = []
+    ready = not session.get("running") and not session.get("_turn_cancel_requested")
+    session["_kanban_delivery"] = dict(sid=sid, ready=ready, split=split, claims=claims)
+    accepted = False
+    turn_claim = None
     try:
         texts = _collect_kanban_notifications(session)
-    except Exception as exc:
-        _notif_log_failure("kanban notification poll failed", exc)
-        texts = []
-    for text in texts:
-        from gateway.warning_notifications import DiagnosticText, render_notification
-        render_notification(lambda: _emit("status.update", sid, {"kind": "process", "text": text}),
-                            platform="tui", diagnostic=isinstance(text, DiagnosticText))
-    if texts:
-        session.setdefault("_kanban_pending", []).extend(texts)
-    if not session.get("_kanban_pending") or not _notif_claim_turn(session):
-        return
-    with session["history_lock"]:
-        pending = session.get("_kanban_pending") or []
-        from gateway.warning_notifications import DiagnosticText, warning_notifications_enabled
-        split = not warning_notifications_enabled("tui")
+        if session.get("session_key"):
+            session["_kanban_pending"] = texts or session.get("_kanban_pending") or []
+        pending = session.get("_kanban_pending", [])
+        if not ready or not pending or not _notif_claim_turn(session):
+            return
+        turn_claim = session.get("_notif_turn_claim")
         diagnostic = split and isinstance(pending[0], DiagnosticText)
         batch = [text for text in pending if not split or isinstance(text, DiagnosticText) == diagnostic]
-        session["_kanban_pending"] = [text for text in pending if split and isinstance(text, DiagnosticText) != diagnostic]
-    from session_rules.display_kinds import INTERNAL_NOTIFICATION_DISPLAY_KIND, notice_presentation
-    with contextlib.suppress(Exception):
-        _notif_submit(f"__notif__{int(time.time() * 1000)}", sid, session, "\n".join(batch),
-                      "kanban notification dispatch failed", display_kind=INTERNAL_NOTIFICATION_DISPLAY_KIND,
-                      display_metadata=notice_presentation({"notification_category": "diagnostic"} if diagnostic else None))
+        from session_rules.display_kinds import INTERNAL_NOTIFICATION_DISPLAY_KIND, notice_presentation
+        options = {"display_kind": INTERNAL_NOTIFICATION_DISPLAY_KIND,
+                   "display_metadata": notice_presentation({"notification_category": "diagnostic"} if diagnostic else None)}
+        if session.pop("_kanban_retry", False):
+            options["report_ownership_refusal"] = False
+        accepted = _notif_submit(f"__notif__{int(time.time() * 1000)}", sid, session, "\n".join(batch),
+                                 "kanban notification dispatch failed", **options) is not False
+        turn_claim = None
+        if accepted:
+            session["_kanban_pending"] = [text for text in pending
+                                          if split and isinstance(text, DiagnosticText) != diagnostic]
+        else:
+            session["_kanban_retry"] = True
+    except Exception as exc:  # health: allow BLE001 -- poller boundary: one failed board must not kill the session poller
+        _notif_log_failure("kanban notification poll failed", exc)
+    finally:
+        session.pop("_kanban_delivery", None)
+        if not accepted:
+            if turn_claim is not None:
+                _notif_release_claim(session, turn_claim)
+            for slug, sub, old, new in claims:
+                try:
+                    with contextlib.closing(kbc.connect(board=slug)) as conn:
+                        notify.rewind_notify_cursor(conn, old_cursor=old, claimed_cursor=new, **sub)
+                except Exception as exc:  # health: allow BLE001 -- retry boundary: one board's rewind failure must not block the rest
+                    _notif_log_failure("kanban notification retry failed", exc)
 
 
 def _notif_defer_event(evt, claim, put=None):
