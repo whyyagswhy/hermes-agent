@@ -11,7 +11,7 @@ import logging
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 logger = logging.getLogger(__name__)
 
@@ -278,6 +278,52 @@ def select_apply_target(args, branch: str, request: dict, *, git_cmd, stop) -> t
     assert target.branch is not None  # a SourceTarget without a commit names its branch
     request["branch"] = target.branch
     return f"origin/{target.branch}", None, False, target.repository
+
+
+def _missing_release_tag_refspec(git_cmd: list[str], root: Path, request: dict) -> str | None:
+    """Create-only fetch refspec for the pinned release's tag, or None when it is present.
+
+    An existing local tag never moves (the stable pin contract).
+    """
+    tag = request.get("release_tag")
+    if not tag:
+        return None
+    try:
+        if _git(git_cmd, root, ["rev-parse", "--verify", "--quiet", f"refs/tags/{tag}"]).returncode == 0:
+            return None
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return f"refs/tags/{tag}:refs/tags/{tag}"
+
+
+def fetch_release_source(git_cmd: list[str], root: Path, request: dict, target_ref: str,
+                         run_fetch: Callable[[list[str]], subprocess.CompletedProcess]) -> subprocess.CompletedProcess:
+    """Fetch the pinned release commit with its release tag in the same fetch (#178482).
+
+    The commit fetch uses ``--no-tags`` and leaves no local ref, so a separate tag fetch
+    re-sends the release's objects and leaves duplicate packs in .git/objects. The tag
+    refspec rides on the commit fetch instead; a mirror without the tag falls back to the
+    plain commit fetch (the tag fetch stays best effort, see fetch_release_tag).
+    """
+    refspec = _missing_release_tag_refspec(git_cmd, root, request)
+    args = ["fetch", "--no-tags", "origin", target_ref]
+    result = run_fetch(args + [refspec] if refspec else args)
+    if refspec and result.returncode != 0 and refspec.split(":", 1)[0] in (result.stderr or ""):
+        result = run_fetch(args)
+    return result
+
+
+def run_update_fetch(git_cmd: list[str], root: Path, request: dict, fetch_args: list[str] | None,
+                     run_fetch: Callable[[list[str]], subprocess.CompletedProcess],
+                     release_target: str | None = None) -> subprocess.CompletedProcess:
+    """Run the update's own fetch: a pinned release rides with its tag (#178482); other
+    updates fetch their tracking ref, and an up-to-date release fetches nothing."""
+    if fetch_args is None:
+        return subprocess.CompletedProcess([], 0)
+    print("→ Fetching updates...")
+    if release_target:
+        return fetch_release_source(git_cmd, root, request, release_target, run_fetch)
+    return run_fetch(fetch_args)
 
 
 def fetch_release_tag(git_cmd: list[str], root: Path, request: dict) -> None:
