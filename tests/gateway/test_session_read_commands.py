@@ -49,6 +49,7 @@ def test_local_session_reads_report_this_session_and_refuse_their_write_forms(tm
     env.update(HOME=str(user), USERPROFILE=str(user), HERMES_HOME=str(home), PYTHONPATH=str(root),
                OPENAI_API_KEY='loopback-only', OPENAI_BASE_URL=url, PYTHONUNBUFFERED='1')
     out = {}
+    details = {}
 
     async def probe(desc):
         async with websocket(home, desc) as ws:
@@ -74,6 +75,7 @@ def test_local_session_reads_report_this_session_and_refuse_their_write_forms(tm
                     # Name the command: an unnamed 20 s rpc timeout under load carried no evidence.
                     raise AssertionError(f'slash.exec {command!r} did not answer within the rpc bound') from None
                 out[command] = reply.get('result', {}).get('output') or reply.get('error', {}).get('message')
+                details[command] = (reply.get('error') or {}).get('data', {}).get('detail')
             dispatched = await rpc(ws, 'command.dispatch', session_id=sid, name='profile', arg='')
             out['dispatch profile'] = dispatched['result']['output']
     try:
@@ -96,6 +98,8 @@ def test_local_session_reads_report_this_session_and_refuse_their_write_forms(tm
     assert 'No pending memory writes' in out['memory'], out['memory']
     assert out['kanban list'] == '(no matching tasks)', out['kanban list']
     assert 'No suggested automations' in out['suggestions'], out['suggestions']
+    assert 'messaging chat or the classic CLI' in out['suggestions'], out['suggestions']
+    assert '/suggestions catalog' not in out['suggestions'], out['suggestions']
     assert str(home / 'skill-bundles') in out['bundles'], out['bundles']
     # Reports with no messaging handler: the classic CLI's text for this session's toolsets.
     assert '(*) todo ' in out['toolsets'] and '    web ' in out['toolsets'], out['toolsets']
@@ -111,5 +115,7 @@ def test_local_session_reads_report_this_session_and_refuse_their_write_forms(tm
     for command in ('usage reset', 'kanban create x', 'suggestions catalog',
                     'agents', 'resume', 'platforms pause telegram'):
         assert out[command] == 'unsupported_command', (command, out[command])
+    assert 'messaging chat or the classic CLI' in (details['suggestions catalog'] or ''), details
+    assert '/suggestions accept N' in (details['suggestions catalog'] or ''), details
     assert (home / 'config.yaml').read_text() == config
     assert not os.path.exists(home / 'cron' / 'jobs.json') or 'catalog' not in (home / 'cron' / 'jobs.json').read_text()

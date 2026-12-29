@@ -258,3 +258,20 @@ class TestCommandHandler:
             with patch.dict("sys.modules"):
                 out = handle_suggestions_command("")
         assert "Daily thing" in out
+
+    def test_local_session_pending_answer_points_where_accept_runs(self, store):
+        _add(store, key="c1", title="Daily thing")
+        with patch("cron.suggestions.list_pending", store.list_pending):
+            from hermes_cli.suggestions_cmd import handle_suggestions_command
+            out = handle_suggestions_command("", surface="local")
+        assert "Daily thing" in out
+        assert "messaging chat or the classic CLI" in out
+        assert "/suggestions accept" not in out
+
+    def test_local_session_empty_answer_points_elsewhere(self, store):
+        with patch("cron.suggestions.list_pending", list):
+            from hermes_cli.suggestions_cmd import handle_suggestions_command
+            out = handle_suggestions_command("", surface="local")
+        assert "No suggested automations" in out
+        assert "messaging chat or the classic CLI" in out
+        assert "/suggestions catalog" not in out

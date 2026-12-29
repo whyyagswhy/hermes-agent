@@ -139,6 +139,7 @@ REFUSAL_HINTS = {
     'backup import': 'Run `hermes profile import <archive> [--name <name>]` in a terminal.',
     'backup snapshot': 'Run `hermes backup --quick` in a terminal (restore: `hermes --cli`, then /backup snapshot restore).',
     'backup': 'Run `hermes backup --quick` or `hermes profile export|import` in a terminal.',
+    'suggestions': 'Use `/suggestions accept N` or `dismiss N` from a messaging chat or the classic CLI (`hermes --cli`).',
     'platforms pause': 'Send `/platforms pause <name>` from a messaging chat: it acts on the running gateway.',
     'platforms resume': 'Send `/platforms resume <name>` from a messaging chat: it acts on the running gateway.',
     'handoff': 'Hand off from the classic CLI: `hermes --cli --resume <session>`, then /handoff <platform>.',

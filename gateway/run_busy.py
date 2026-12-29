@@ -1856,9 +1856,10 @@ class GatewayBusySessionMixin:
         from gateway.run import _command_origin_for_source
         try:
             from hermes_cli.suggestions_cmd import handle_suggestions_command
+            surface = "local" if getattr(event.source, "platform", None) == Platform.LOCAL else "gateway"
             return handle_suggestions_command(
                 (event.get_command_args() or "").strip(),
-                origin=_command_origin_for_source(event.source), surface="gateway",
+                origin=_command_origin_for_source(event.source), surface=surface,
             )
         except Exception as e:
             logger.debug("suggestions command failed: %s", e)

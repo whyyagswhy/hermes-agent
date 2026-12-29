@@ -12,12 +12,18 @@ from typing import Any, Dict, Optional
 logger = logging.getLogger(__name__)
 
 
-def _fmt_pending(pending: list) -> str:
-    if not pending:
+def _fmt_pending(pending: list, surface: str = "cli") -> str:
+    if surface == "local":
+        if not pending:
+            return ("No suggested automations right now.\n"
+                    "Browse the curated starter set from a messaging chat or the classic CLI (`hermes --cli`).")
+        lines = ["Suggested automations — accept or dismiss them from a messaging chat or the classic CLI (`hermes --cli`):\n"]
+    elif not pending:
         return ("No suggested automations right now.\n"
                 "Try `/suggestions catalog` to see the curated starter set, or "
                 "install a blueprint skill to get one.")
-    lines = ["Suggested automations — `/suggestions accept N` or `dismiss N`:\n"]
+    else:
+        lines = ["Suggested automations — `/suggestions accept N` or `dismiss N`:\n"]
     for i, s in enumerate(pending, 1):
         sched = (s.get("job_spec", {}) or {}).get("schedule", "?")
         lines.append(f"  {i}. {s.get('title', '(untitled)')}  [{sched}]  ({s.get('source', '?')})")
@@ -83,7 +89,7 @@ def _clear(store, rest: str, origin, surface: str) -> str:
 
 
 _SUBCOMMANDS = {
-    "": lambda store, rest, origin, surface: _fmt_pending(store.list_pending()),
+    "": lambda store, rest, origin, surface: _fmt_pending(store.list_pending(), surface),
     "accept": _accept, "add": _accept, "schedule": _accept,
     "dismiss": _dismiss, "no": _dismiss, "reject": _dismiss,
     "catalog": _catalog, "clear": _clear}

@@ -274,7 +274,10 @@ COMMAND_REGISTRY: list[CommandDef] = [
                desktop="terminal"),
     CommandDef("suggestions", "Review suggested automations (accept/dismiss)",
                "Tools & Skills", aliases=("suggest",), args_hint="[accept|dismiss N | catalog]",
-               subcommands=("accept", "dismiss", "catalog", "clear")),
+               subcommands=("accept", "dismiss", "catalog", "clear"),
+               # Local sessions run bare /suggestions only: accept, dismiss, catalog and clear
+               # schedule cron jobs for a messaging chat, so Desktop offers none of them.
+               desktop_subcommands=()),
     CommandDef("blueprint", "Set up an automation from a blueprint template",
                "Tools & Skills", aliases=("bp",), args_hint="[name] [slot=value ...]"),
     CommandDef("curator", "Background skill maintenance (status, run, pin, archive, list-archived)",

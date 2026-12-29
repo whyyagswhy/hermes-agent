@@ -93,6 +93,27 @@ describe('desktop slash command curation', () => {
     expect(desktopSlashCommandArgumentMode('/lcm')).toBe('text')
   })
 
+  it('offers a bare-only command and hides every subcommand for it', () => {
+    rememberDesktopCommandsCatalog({
+      commands: {
+        '/suggestions': { argument_mode: 'options', desktop: null, desktop_subcommands: [] }
+      },
+      canon: { '/suggestions': '/suggestions' }
+    })
+
+    expect(isDesktopSlashSuggestion('/suggestions')).toBe(true)
+    expect(desktopSubcommandUnavailableMessage('/suggestions', '')).toBeNull()
+    expect(desktopSubcommandUnavailableMessage('/suggestions', '   ')).toBeNull()
+    expect(desktopSubcommandUnavailableMessage('/suggestions', 'accept 1')).toContain(
+      'not available in the desktop app'
+    )
+    expect(
+      filterDesktopSubcommandCompletions('/suggestions ', [{ text: 'accept 1' }, { text: 'catalog' }], {
+        isArgCompletion: true
+      })
+    ).toEqual([])
+  })
+
   it('hands the /skills write-approval subcommands to the backend, keeping the hub mutations off the wire', () => {
     // #98330: the registry declares `desktop_subcommands` on /skills so the
     // review slice (pending/approve/reject/diff/approval) is exec-routed
