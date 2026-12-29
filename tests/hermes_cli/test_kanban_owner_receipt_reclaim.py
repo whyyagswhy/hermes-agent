@@ -367,3 +367,21 @@ def test_started_owner_admission_without_worker_pid_holds_claim_until_settled(bo
     )
     assert kb.release_stale_claims(board.conn) == 1
     assert board.state("t_nopid_live")["status"] == "ready"
+
+
+def test_managed_run_exit_code_treats_a_null_event_payload_as_no_evidence(board):
+    """A NULL ``task_events.payload`` (an ``edited`` event the plugin API writes that way) must
+    read as "no evidence", not raise TypeError through the crash sweep's transaction."""
+    run = board.dead_attempt("t_null")
+    row = board.state("t_null")
+    lock, pid = row["claim_lock"], row["worker_pid"]
+    board.conn.execute(
+        "INSERT INTO task_events (task_id, run_id, kind, payload, created_at) VALUES (?, ?, 'worker_result', NULL, ?)",
+        ("t_null", run, NOW),
+    )
+    board.conn.commit()
+    assert kanban_owner_recovery.managed_run_exit_code(board.conn, "t_null", pid, lock) is None
+
+    board.event("t_null", run, "worker_result", {"claim_lock": lock, "pid": pid, "exit_code": 7}, NOW + 1)
+    board.conn.commit()
+    assert kanban_owner_recovery.managed_run_exit_code(board.conn, "t_null", pid, lock) == 7

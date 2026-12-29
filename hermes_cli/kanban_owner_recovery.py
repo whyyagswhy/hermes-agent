@@ -300,7 +300,7 @@ def managed_run_exit_code(conn, task_id, worker_pid, claim_lock):
             "WHERE t.id=? AND e.task_id=t.id AND e.kind=? ORDER BY e.id DESC LIMIT 1", (task_id, kind)).fetchone()
         try:
             payload = json.loads(row['payload']) if row else {}
-        except ValueError:
+        except (ValueError, TypeError):
             return {}
         return payload if isinstance(payload, dict) else {}
 
