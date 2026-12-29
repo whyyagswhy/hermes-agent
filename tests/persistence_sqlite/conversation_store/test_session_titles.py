@@ -242,6 +242,34 @@ class TestTitleLineage:
         """With no existing sessions, base title is returned as-is."""
         assert get_next_title_in_lineage(db, "my project") == "my project"
 
+    def test_resolve_title_ignores_non_numeric_suffix(self, db):
+        """A free-form '#draft' title is not a continuation; the numbered '#2' row stays selected."""
+        for sid, title, started_at in (
+            ("r", "my thread", 100.0),
+            ("n", "my thread #2", 200.0),
+            ("draft", "my thread #draft", 300.0),
+        ):
+            create_session(db, sid, "cli")
+            set_session_title(db, sid, title)
+            db._execute_write(lambda conn, sid=sid, ts=started_at: conn.execute(
+                "UPDATE sessions SET started_at = ? WHERE id = ?", (ts, sid)))
+        assert resolve_session_by_title(db, "my thread") == "n"
+
+    def test_resolve_title_ignores_near_miss_numeric_suffix(self, db):
+        """Only a plain ASCII '#N' suffix is a continuation."""
+        for sid, title, started_at in (
+            ("r", "my thread", 100.0),
+            ("n", "my thread #2", 200.0),
+            ("fullwidth", "my thread #\uff12", 300.0),
+            ("trailing", "my thread #2x", 400.0),
+            ("nested", "my thread #2 #5", 500.0),
+        ):
+            create_session(db, sid, "cli")
+            set_session_title(db, sid, title)
+            db._execute_write(lambda conn, sid=sid, ts=started_at: conn.execute(
+                "UPDATE sessions SET started_at = ? WHERE id = ?", (ts, sid)))
+        assert resolve_session_by_title(db, "my thread") == "n"
+
 
 class TestTitleSqlWildcards:
     """Titles containing SQL LIKE wildcards (%, _) must not cause false matches."""

@@ -70,7 +70,7 @@ def _positive_int(name: str, value: Any) -> None:
         raise ValueError(f"{name} must be greater than zero")
 
 
-_NUMBERED_TITLE_RE = re.compile(r'^(.*?) #(\d+)$')
+_NUMBERED_TITLE_RE = re.compile(r'^(.*?) #([0-9]+)$')
 
 
 def next_title_in_lineage(conn, base_title: str) -> str:
