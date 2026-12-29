@@ -101,7 +101,8 @@ _RE_USERNAME = re.compile(
 
 
 def _normalize_text(value: str) -> str:
-    value = unicodedata.normalize("NFKD", value).lower()
+    value = unicodedata.normalize("NFKD", value)
+    value = "".join(ch for ch in value if not unicodedata.combining(ch)).lower()
     return re.sub(r"[^a-z0-9]+", " ", value).strip()
 
 
@@ -187,7 +188,14 @@ def classify_login_control(control: LoginControl) -> Optional[ClassifiedLoginCon
 
 _RE_OTP = re.compile(
     r"\b(?:one[\s-]?time|verification|security|auth(?:entication|enticator)?|2fa|two[\s-]?factor|mfa|totp|otp|"
-    r"passcode|sms)\b.*\b(?:code|pin|token)\b|\b(?:otp|totp|2fa|mfa|verification\s*code|passcode)\b"
+    r"passcode|sms|verificacion|verificacao|autenticacion|autenticacao|seguridad|seguranca|confirmacion|confirmacao|"
+    r"securite|authentification|confirmation)\b.*\b(?:code|pin|token|codigo|clave|senha)\b"
+    r"|\b(?:otp|totp|2fa|mfa|verification\s*code|passcode)\b"
+    r"|\b(?:code|codigo)\s+(?:de\s+)?(?:verification|verificacion|verificacao|securite|seguridad|seguranca|"
+    r"confirmation|confirmacion|confirmacao|acces|acceso|acesso)\b"
+    r"|\b(?:code|codigo)\s+(?:recu|recibido|recebido)\b"
+    r"|\b(?:code|codigo|pin)\b.*\b\d+\s*(?:chiffres?|digits?|digitos|ziffern|stellen)\b"
+    r"|\b(?:sicherheits|bestatigungs|bestaetigungs|verifizierungs|anmelde)code\b"
 )
 
 
