@@ -137,6 +137,9 @@ interface MessageActionProps {
    *  explicit full-response copy/read-aloud scope (#118864). Identical to
    *  `getMessageText` on a solo reply. */
   getFullResponseText: () => string
+  /** Lazy accessor for the reply's visible text: a note folded under
+   *  "Worked for" is read only once the reader opens the fold. */
+  getReadAloudText: () => string
   /** True when the response group carries more than one text-bearing reply, so
    *  the current-reply and full-response scopes actually differ. */
   fullResponseAvailable: boolean
@@ -305,6 +308,14 @@ const AssistantMessageBody: FC<AssistantMessageProps & { collapsedNotice?: null 
   // of the rehydrated single bubble for the background-continuation grouping
   // 3bdd4cc5fd delivered.
   const getMessageText = useCallback(() => messageContentText(messageRuntime.getState().content), [messageRuntime])
+  const fold = use(TurnWorkFoldContext)
+  const getReadAloudText = useCallback(
+    () =>
+      messageContentText(
+        messageRuntime.getState().content.filter((_, index) => !noteFolded(fold, messageId, index))
+      ),
+    [fold, messageId, messageRuntime]
+  )
 
   // Watch windows spectate; an empty/tool-only reply has no quotable line. Such
   // a message is not a reply target and offers no Reply action.
@@ -397,6 +408,7 @@ const AssistantMessageBody: FC<AssistantMessageProps & { collapsedNotice?: null 
                 fullResponseAvailable={fullResponseAvailable}
                 getFullResponseText={getFullResponseText}
                 getMessageText={getMessageText}
+                getReadAloudText={getReadAloudText}
                 messageId={messageId}
                 onBranchInNewChat={branchable ? onBranchInNewChat : undefined}
               />
@@ -1575,6 +1587,7 @@ const AssistantActionBar: FC<MessageActionProps & { durationS?: number }> = ({
   durationS,
   fullResponseAvailable,
   getFullResponseText,
+  getReadAloudText,
   messageId,
   getMessageText,
   onBranchInNewChat
@@ -1611,7 +1624,7 @@ const AssistantActionBar: FC<MessageActionProps & { durationS?: number }> = ({
   const readAloud = useReadAloudAction({
     fullResponseAvailable,
     getFullText: getFullResponseText,
-    getText: getMessageText,
+    getText: getReadAloudText,
     messageId
   })
 
