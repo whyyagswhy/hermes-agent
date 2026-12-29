@@ -149,6 +149,17 @@ def is_qwen_model(model: str) -> bool:
     return "qwen" in (model or "").lower()
 
 
+def is_zai_route(provider: str | None, base_url: str | None) -> bool:
+    """True for Z.AI / BigModel's Anthropic-compatible endpoints and their provider aliases."""
+    from utils import base_url_host_matches
+
+    if (provider or "").strip().lower() in {"zai", "z-ai", "z.ai", "zhipu", "glm"}:
+        return True
+    return base_url_host_matches(base_url or "", "api.z.ai") or base_url_host_matches(
+        base_url or "", "open.bigmodel.cn"
+    )
+
+
 # ``prompt_caching.cache_ttl: auto`` picks the tier by who paces the session. The 1h tier
 # writes at 2x base vs 1.25x for 5m and only pays off when turns are more than five minutes
 # apart — a person stepping away and coming back. Machine-paced sessions call every few

@@ -81,7 +81,7 @@ zai = ZaiProfile(
     env_vars=("GLM_API_KEY", "ZAI_API_KEY", "Z_AI_API_KEY"), display_name="Z.AI (GLM)",
     description="Z.AI / GLM — Zhipu AI models", signup_url="https://z.ai/",
     fallback_models=("glm-5.2", "glm-5", "glm-4-9b"), base_url="https://api.z.ai/api/paas/v4",
-    default_aux_model="glm-4.5-flash",
+    default_aux_model="glm-4.5-flash", prompt_cache_max_ttl="5m",
 )
 
 register_provider(zai)

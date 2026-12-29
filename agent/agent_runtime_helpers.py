@@ -1381,9 +1381,10 @@ def anthropic_prompt_cache_policy(
     # Gated on chat_completions; codex_responses/bedrock_converse have their own handling.
     if litellm_openai_wire:
         return True, False
-    # MiniMax's own models (M2.x) on its Anthropic-compatible endpoint support cache_control; opt
-    # them in past the is_claude gate. M3 is excluded above.
-    if is_anthropic_wire and is_minimax_route:
+    # MiniMax and Z.AI/BigModel models on their Anthropic-compatible endpoints support
+    # cache_control; opt them in past the is_claude gate. MiniMax M3 is excluded above.
+    from agent.prompt_caching import ALIBABA_FAMILY_PROVIDERS, is_qwen_model, is_zai_route
+    if is_anthropic_wire and (is_minimax_route or is_zai_route(provider_lower, eff_base_url)):
         return True, True
     # Qwen/Alibaba on OpenCode and DashScope accept envelope cache_control on the OpenAI wire
     # (pi-mono's "alibaba" cacheControlFormat). DeepSeek on OpenCode is excluded: its relay 400s on
@@ -1393,7 +1394,6 @@ def anthropic_prompt_cache_policy(
     # qwen3.6-plus on opencode-go reports 0% cached tokens and burns through the subscription on every turn.
     # OpenCode Zen's relay rejects the Anthropic-style content block format that cache markers produce
     # (content becomes a block array instead of a plain string), causing HTTP 400 (#77217).
-    from agent.prompt_caching import ALIBABA_FAMILY_PROVIDERS, is_qwen_model
     if provider_lower in ALIBABA_FAMILY_PROVIDERS and is_qwen_model(model_lower):
         return True, False
     return False, False

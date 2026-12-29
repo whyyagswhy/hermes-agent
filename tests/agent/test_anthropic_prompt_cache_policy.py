@@ -996,6 +996,39 @@ class TestNousPortalAnthropicWire:
         assert agent._anthropic_prompt_cache_policy() == (True, False)
 
 
+class TestZaiAnthropicWire:
+    """Z.AI / BigModel Messages endpoints honor native cache_control markers."""
+
+    @pytest.mark.parametrize(
+        ("provider", "base_url"),
+        [
+            ("zai", "https://api.z.ai/api/anthropic"),
+            ("zai", "https://open.bigmodel.cn/api/anthropic"),
+            ("custom", "https://api.z.ai/api/anthropic"),
+            ("custom", "https://open.bigmodel.cn/api/anthropic"),
+        ],
+    )
+    def test_zai_messages_route_uses_native_cache_layout(self, provider, base_url):
+        agent = _make_agent(
+            provider=provider,
+            base_url=base_url,
+            api_mode="anthropic_messages",
+            model="glm-5.4",
+        )
+        assert agent._anthropic_prompt_cache_policy() == (True, True)
+
+    def test_zai_cache_ttl_clamped_to_5m(self):
+        from agent.prompt_caching import effective_cache_ttl
+
+        for provider, base_url in (
+            ("zai", "https://api.z.ai/api/anthropic"),
+            ("custom", "https://open.bigmodel.cn/api/anthropic"),
+        ):
+            assert effective_cache_ttl(
+                "1h", provider=provider, model="glm-5.4", base_url=base_url
+            ) == "5m"
+
+
 class TestExplicitOverrides:
     """Policy accepts keyword overrides for switch_model / fallback activation."""
 
