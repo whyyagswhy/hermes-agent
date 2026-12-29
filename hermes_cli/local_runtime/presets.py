@@ -97,9 +97,21 @@ def _fixed_overhead(entry, companions: _Companions) -> int:
     return runtime + companions.nbytes
 
 
-def _runs_mtp(entry, companions: _Companions) -> bool:
-    """MTP spec decode runs on built-in heads (catalog entries) or a head file on disk."""
-    return companions.mtp_head is not None or (entry is not None and entry.mtp)
+def _native_mtp(header) -> bool:
+    """A GGUF whose header declares built-in MTP layers (``<arch>.nextn_predict_layers > 0``) keeps
+    them in the main file, so a sideloaded fine-tune drafts from them without a catalog entry or a
+    companion head file."""
+    metadata = getattr(header, "metadata", None) or {}
+    arch = getattr(header, "architecture", "")
+    value = metadata.get(f"{arch}.nextn_predict_layers") if arch else None
+    return isinstance(value, int) and not isinstance(value, bool) and value > 0
+
+
+def _runs_mtp(entry, companions: _Companions, header=None) -> bool:
+    """MTP spec decode runs on built-in heads (catalog entries or the model's own header) or a head
+    file on disk."""
+    return (companions.mtp_head is not None or (entry is not None and entry.mtp)
+            or (header is not None and _native_mtp(header)))
 
 
 def _draft_fits(path: Path, profile, budget: HardwareBudget, window: int, overhead: int) -> bool:
@@ -215,7 +227,8 @@ def preset_for_model(gguf: Path, budget: HardwareBudget,
     if entry is not None:
         profile = entry.as_measured(profile)
     companions = _companions(entry, gguf)
-    is_mtp = _runs_mtp(entry, companions) or (entry is None and model_id in mtp_capable)
+    native_mtp = _native_mtp(header)
+    is_mtp = _runs_mtp(entry, companions, header) or (entry is None and model_id in mtp_capable)
 
     fixed_overhead = _fixed_overhead(entry, companions)
     requested = load_window_overrides().get(model_id) if requested_window is None else requested_window
@@ -244,7 +257,7 @@ def preset_for_model(gguf: Path, budget: HardwareBudget,
     keys = _args_to_keys(launch_args(
         profile, decision, mtp_capable=is_mtp and dflash is None, uma=budget.uma,
         prefill=plan.prefill,
-        mtp_draft_depth=entry.mtp_draft_depth if entry is not None else 3))
+        mtp_draft_depth=entry.mtp_draft_depth if entry is not None else (2 if native_mtp else 3)))
     keys["model"] = str(gguf)
     from hermes_cli.local_runtime.hardware import prompt_cache_bytes
     cache = prompt_cache_bytes(live, footprint_bytes(plan.profile, decision.window,
@@ -255,7 +268,7 @@ def preset_for_model(gguf: Path, budget: HardwareBudget,
         # The price above leaves these tensors on disk; llama.cpp's own default loads them on
         # integrated GPUs.
         keys["lazy-mode"] = "on"
-    if is_mtp and (entry is not None or companions.mtp_head is not None):
+    if is_mtp and (entry is not None or companions.mtp_head is not None or native_mtp):
         # Integrated-MTP targets sample on the backend, and so does the draft (pairing validated
         # against the vendor's published llama.cpp recipes).
         keys["backend-sampling"] = "on"
@@ -303,7 +316,8 @@ def resident_footprint(gguf: Path, budget: HardwareBudget, window: int, *, draft
 
     model_id = model_id_from_stem(gguf.stem)
     try:
-        profile = as_loaded(profile_from_gguf(read_gguf_header(gguf)), budget)
+        header = read_gguf_header(gguf)
+        profile = as_loaded(profile_from_gguf(header), budget)
     except (ValueError, OSError) as exc:
         logger.debug("footprint skip %s: %s", gguf.name, exc)
         return None
@@ -317,7 +331,7 @@ def resident_footprint(gguf: Path, budget: HardwareBudget, window: int, *, draft
         plan = plan_launch(lean, budget, fixed_overhead=fixed_overhead + _dflash_extra_bytes(entry, lean),
                            requested_window=window, prefill_only=True)
     else:
-        plan = plan_launch(profile, budget, mtp_capable=_runs_mtp(entry, companions),
+        plan = plan_launch(profile, budget, mtp_capable=_runs_mtp(entry, companions, header),
                            fixed_overhead=fixed_overhead, requested_window=window)
     return footprint_bytes(plan.profile, window, overhead_bytes=plan.overhead_bytes)
 
@@ -331,7 +345,8 @@ def _launch_footprint(gguf: Path, budget: HardwareBudget, engine_tag: str | None
 
     model_id = model_id_from_stem(gguf.stem)
     try:
-        profile = as_loaded(profile_from_gguf(read_gguf_header(gguf)), budget)
+        header = read_gguf_header(gguf)
+        profile = as_loaded(profile_from_gguf(header), budget)
     except (ValueError, OSError) as exc:
         logger.debug("footprint skip %s: %s", gguf.name, exc)
         return None
@@ -341,7 +356,7 @@ def _launch_footprint(gguf: Path, budget: HardwareBudget, engine_tag: str | None
     companions = _companions(entry, gguf)
     fixed_overhead = _fixed_overhead(entry, companions)
     requested = load_window_overrides().get(model_id)
-    plan = plan_launch(profile, budget, mtp_capable=_runs_mtp(entry, companions),
+    plan = plan_launch(profile, budget, mtp_capable=_runs_mtp(entry, companions, header),
                        fixed_overhead=fixed_overhead, requested_window=requested)
     if isinstance(plan.decision, PhysicsRefusal):
         return None
