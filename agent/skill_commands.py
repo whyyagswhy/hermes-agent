@@ -975,6 +975,21 @@ def build_skill_invocation_message(
     return _render_skill_block(loaded, note, task_id, user_instruction=user_instruction, runtime_note=runtime_note)
 
 
+def build_explicit_skill_invocation_message(
+    name: str, user_instruction: str = "", task_id: str | None = None, runtime_note: str = "",
+) -> Optional[tuple[str, str]]:
+    """``(message, display_name)`` for an explicit ``/skill <name>`` whose slash command a built-in
+    shadows (so the interactive map never holds it), else None. Unknown and non-colliding names
+    keep the interactive lookup's verdict."""
+    loaded = _load_skill_payload(name, task_id=task_id)
+    if not loaded or skill_command_collision_note(loaded[2]) is None:
+        return None
+    note = (f'[IMPORTANT: The user has invoked the "{loaded[2]}" skill, indicating they want '
+            "you to follow its instructions. The full skill content is loaded below.]")
+    return _render_skill_block(loaded, note, task_id, user_instruction=user_instruction,
+                               runtime_note=runtime_note), loaded[2]
+
+
 # Stacked slash-skill invocations — `/skill-a /skill-b do XYZ` loads every
 # leading skill (up to _MAX_STACKED_SKILLS). The message reuses the BUNDLE
 # scaffolding markers so the memory extractor needs no new plumbing.

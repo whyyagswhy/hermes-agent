@@ -330,8 +330,9 @@ def _skill_directive(name, arg, route):
     stacked ``/skill-a /skill-b do X`` too: built here, so no client loads plugins to resolve one."""
     from agent.i18n import t
     from agent.skill_commands import (
-        build_skill_invocation_message, build_stacked_skill_invocation_message,
-        get_interactive_skill_commands, resolve_slash_key, revoked_command_notice, split_stacked_skill_commands,
+        build_explicit_skill_invocation_message, build_skill_invocation_message,
+        build_stacked_skill_invocation_message, get_interactive_skill_commands, resolve_slash_key,
+        revoked_command_notice, split_stacked_skill_commands,
     )
     from session_rules.turns import describe_skill_invocation
     skills = get_interactive_skill_commands()
@@ -339,6 +340,10 @@ def _skill_directive(name, arg, route):
     if key is None:
         if notice := revoked_command_notice(name):  # typed, or what a quick alias points at
             return {'type': 'exec', 'output': notice}
+        if explicit := build_explicit_skill_invocation_message(name, arg, task_id=route):
+            message, display_name = explicit
+            return {'type': 'skill', 'name': display_name, 'message': message,
+                    'display': describe_skill_invocation(message, separator=' ')}
         raise AuthorityRefusal('unsupported_command')
     extra, instruction = split_stacked_skill_commands(arg, interactive=True)
     stacked = build_stacked_skill_invocation_message([key, *extra], instruction, task_id=route) if extra else None
