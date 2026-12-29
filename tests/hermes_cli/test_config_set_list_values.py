@@ -155,3 +155,13 @@ def test_bare_string_into_list_slot_absent_from_defaults_is_refused(user_home, c
             set_config_value(key, "a,b")
         assert "must be a list" in capsys.readouterr().err
     assert read_raw_config() in (None, {})
+
+
+def test_tool_use_enforcement_list_literal_is_parsed(user_home):
+    """`agent.tool_use_enforcement` defaults to the string "auto" but documents a list
+    of model substrings; the literal must become a list for `_model_gate` to read it."""
+    from hermes_cli.config import read_raw_config, set_config_value
+
+    set_config_value("agent.tool_use_enforcement", '["gpt", "codex", "gemini"]')
+
+    assert read_raw_config()["agent"]["tool_use_enforcement"] == ["gpt", "codex", "gemini"]

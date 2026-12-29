@@ -2662,12 +2662,12 @@ def _coerce_config_set_value(key: str, value: str) -> Any:
     String-typed settings (per ``DEFAULT_CONFIG``) are preserved verbatim so enum members such as
     ``approvals.mode="off"`` never become booleans. List/mapping literals are parsed so
     isinstance-gated readers see real structures; the trigger is conservative.
-    Bare ``model`` is the exception: its string default is the model-id shorthand, so a structured
-    literal there is parsed for the section guard to gate instead of riding into model.default
-    as a bogus id (#131435). ``${VAR}`` references share the parsing (:func:`parse_setting_text`)."""
+    ``model`` and ``agent.tool_use_enforcement`` are the exceptions: a structured literal there is
+    parsed for the section guard to gate (#131435) or its list reader. ``${VAR}`` references share
+    the parsing (:func:`parse_setting_text`)."""
     default = _default_value_for_key(key)
-    if isinstance(default, str) and _legacy_boolean_word(key, value) is None and not (
-            key == "model" and _looks_structured_value(value)):
+    structured = key in ("model", "agent.tool_use_enforcement") and _looks_structured_value(value)
+    if isinstance(default, str) and _legacy_boolean_word(key, value) is None and not structured:
         return value
     try:
         return parse_setting_text(value, default)
