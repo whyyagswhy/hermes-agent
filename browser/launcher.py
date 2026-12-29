@@ -50,6 +50,9 @@ _BASE_FLAGS: tuple[str, ...] = (
     "--no-first-run", "--no-default-browser-check", "--disable-background-networking",
     "--disable-component-update", "--disable-default-apps", "--disable-sync", "--disable-features=Translate",
 )
+# --headless=new opens a 780x380 viewport without a size flag, so responsive pages land on a
+# mobile breakpoint and tall pages report scrollHeight == viewport height (#179230).
+_HEADLESS_WINDOW_SIZE = "--window-size=1440,900"
 # Only for the launcher-resolved packaged Chromium: a keyring unlock prompt (Linux desktops) or the macOS
 # keychain dialog would block an unattended launch. Never for a real or shared profile, whose cookies are
 # encrypted with the OS store (``--password-store=basic`` would sign the copy out).
@@ -294,6 +297,8 @@ def build_chromium_argv(executable: str, user_data_dir: str, *, packaged: bool, 
     argv += [str(a) for a in extra_args]
     argv += configured
     argv = _merge_disable_features(argv)
+    if not headed and not any(arg.startswith("--window-size") for arg in argv):
+        argv.append(_HEADLESS_WINDOW_SIZE)
     argv.append("about:blank")
     return argv
 

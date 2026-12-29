@@ -547,3 +547,23 @@ def test_an_interrupted_verify_never_leaves_the_unverified_browser_registered(fa
         os.waitpid(seen[0], os.WNOHANG)
     with pytest.raises(ProcessLookupError):
         os.kill(seen[0], 0)
+
+
+@pytest.mark.platforms("posix")
+def test_headless_launch_starts_at_a_desktop_window_size(monkeypatch):
+    # #179230: without --window-size, --headless=new opens a 780x380 viewport, so layout
+    # measurements land on a mobile breakpoint and tall pages look unscrollable.
+    monkeypatch.setattr(launcher, "needs_chromium_sandbox_bypass", lambda: False)
+    monkeypatch.setattr("browser.session_cloud.chromium_args", list)
+    headless = launcher.build_chromium_argv("/c", "/p", packaged=False, headed=False, sandbox_bypass=False)
+    assert "--window-size=1440,900" in headless
+    headed = launcher.build_chromium_argv("/c", "/p", packaged=False, headed=True, sandbox_bypass=False)
+    assert not any(arg.startswith("--window-size") for arg in headed)
+
+
+@pytest.mark.platforms("posix")
+def test_configured_window_size_wins_over_the_headless_default(monkeypatch):
+    monkeypatch.setattr(launcher, "needs_chromium_sandbox_bypass", lambda: False)
+    monkeypatch.setattr("browser.session_cloud.chromium_args", lambda: ["--window-size=1024,768"])
+    argv = launcher.build_chromium_argv("/c", "/p", packaged=False, headed=False, sandbox_bypass=False)
+    assert [arg for arg in argv if arg.startswith("--window-size")] == ["--window-size=1024,768"]
