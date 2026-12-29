@@ -129,6 +129,12 @@ def _ensure_tui_workspace(tui_dir: Path) -> None:
     sys.exit(1)
 
 
+class TuiLaunchFallback(SystemExit):
+    """The TUI cannot launch for a missing local prerequisite (Node.js). ``_launch_tui`` catches this and
+    returns so chat continues in the classic CLI, as the TUI guide documents; other callers still see a
+    ``SystemExit``."""
+
+
 def _tui_node_bin(bin: str) -> str:
     """Resolve the TUI runtime through PM; an explicit bundled HERMES_NODE wins."""
     if bin == "node":
@@ -143,7 +149,7 @@ def _tui_node_bin(bin: str) -> str:
             "https://nodejs.org (run `hermes doctor` for the install hint for your OS), then "
             "retry `hermes --tui`. To keep working now, run `hermes --cli`."
         )
-        sys.exit(1)
+        raise TuiLaunchFallback(1)
     return path
 
 
@@ -536,7 +542,13 @@ def _launch_tui(
             env["HERMES_TUI_RESUME_SESSION_ONLY"] = "1"
 
     notices: list[str] = []
-    argv, cwd = _make_tui_argv(tui_dir, tui_dev, notices)
+    try:
+        argv, cwd = _make_tui_argv(tui_dir, tui_dev, notices)
+    except TuiLaunchFallback:
+        with contextlib.suppress(OSError):
+            os.unlink(active_session_file)
+        print("Falling back to the classic CLI.", file=sys.stderr)
+        return
     code: Optional[int] = None
     try:
         code = _run_tui(argv, cwd, env, notices)
