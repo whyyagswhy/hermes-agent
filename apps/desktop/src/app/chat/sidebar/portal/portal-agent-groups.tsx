@@ -55,7 +55,12 @@ import {
 } from '@/store/portal-projects'
 import { $portalSidebarStyle, isCondensedSidebarStyle } from '@/store/portal-sidebar-style'
 import { $activeGatewayProfile } from '@/store/profile'
-import { $sessionProfilesTruncated, $sessionProfilesUsage, knownSessionOwner } from '@/store/session'
+import {
+  $sessionOwnerHintsVersion,
+  $sessionProfilesTruncated,
+  $sessionProfilesUsage,
+  knownSessionOwner
+} from '@/store/session'
 import { $focusedStoredSessionId } from '@/store/session-focus'
 import { $sessionTiles } from '@/store/session-states'
 
@@ -743,7 +748,7 @@ export function PortalAgentGroups(props: PortalAgentGroupsProps) {
 
   // Read once for the list, as the one key it comes to: a click inside the same agent draws nothing
   // here, and one that changes agents draws the card it leaves and the card it lands on.
-  const viewedKey = useStoresSelector([$focusedStoredSessionId, $sessionTiles], () =>
+  const viewedKey = useStoresSelector([$focusedStoredSessionId, $sessionOwnerHintsVersion, $sessionTiles], () =>
     viewedAgentKey({
       activeConnection,
       activeProfile,
@@ -896,7 +901,7 @@ export function PortalAgentGroups(props: PortalAgentGroupsProps) {
         projectCount={projectCount}
         run={run}
         screen={botMode && machineOrderKey(agent.connectionId) === machineOrderKey(owner)}
-        selected={viewedKey === key}
+        selected={viewedKey === agentSidebarKey({ connectionId: agent.connectionId, profile: agent.profile })}
         splittable={Boolean(props.onNewSessionSplit)}
         verbs={verbs}
       >

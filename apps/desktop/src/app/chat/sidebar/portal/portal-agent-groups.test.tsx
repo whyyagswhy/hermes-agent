@@ -1510,6 +1510,27 @@ it('leaves a tool-only SSH machine out of the sidebar', () => {
   expect(screen.getByRole('group', { name: 'Studio' })).toBeTruthy()
 })
 
+it('highlights only the focused agent row when an alias shares its target profile', () => {
+  const primary = agent('studio', 'default', 'Studio')
+  const alias: SimplifiedAgent = { ...agent('studio', 'research', 'Studio'), targetProfile: 'default' }
+  const view = mount([primary, alias])
+  const activeHeadings = () =>
+    [...view.container.querySelectorAll<HTMLElement>("[data-slot='agent-heading'][data-active-agent]")]
+
+  act(() => {
+    $sessionTiles.set([
+      {
+        storedSessionId: 'chat-1',
+        ownerRoute: { connectionId: 'studio', profile: 'default' }
+      } as never
+    ])
+    $selectedStoredSessionId.set('chat-1')
+  })
+
+  expect(activeHeadings()).toHaveLength(1)
+  expect(activeHeadings()[0]!.textContent).toContain('default')
+})
+
 it('HADESK-439: gives distinct React keys to sibling rows sharing a targetProfile', () => {
   const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
   try {
