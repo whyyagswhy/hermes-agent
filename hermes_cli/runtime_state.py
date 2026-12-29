@@ -190,8 +190,11 @@ def recover_publication(project: Path) -> None:
 def finish_publication(project: Path) -> None:
     """Persist a commit even when code/config changed without a new generation."""
     journal = install_state_dir(project) / "publication.json"
-    row = json.loads(journal.read_bytes())
-    row["committed"] = True
+    try:
+        row = json.loads(journal.read_bytes())
+        row["committed"] = True
+    except (ValueError, KeyError, TypeError, OSError) as exc:
+        raise RuntimeError(f"cannot recover dependency publication: {journal}: {exc}") from exc
     _atomic_bytes(journal, json.dumps(row).encode())
     recover_publication(project)
 

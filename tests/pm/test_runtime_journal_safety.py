@@ -4,7 +4,7 @@ import json
 import pytest
 
 from pm.environments import install_state_dir
-from hermes_cli.runtime_state import recover_publication, runtime_lock
+from hermes_cli.runtime_state import finish_publication, recover_publication, runtime_lock
 
 
 def test_invalid_journal_cannot_write_outside_home(tmp_path, monkeypatch):
@@ -79,3 +79,15 @@ def test_recovery_skips_rewriting_untouched_config_and_metadata(tmp_path, monkey
         recover_publication(repo)
     assert metadata.read_bytes() == old_meta
     assert not journal.exists()
+
+
+def test_finish_publication_reports_corrupt_journal_like_recovery(tmp_path, monkeypatch):
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "home"))
+    repo = tmp_path / "repo"
+    state = install_state_dir(repo)
+    state.mkdir(parents=True)
+    journal = state / "publication.json"
+    journal.write_text("{bad")
+    with runtime_lock(repo), pytest.raises(RuntimeError, match="cannot recover dependency publication"):
+        finish_publication(repo)
+    assert journal.read_text() == "{bad"
