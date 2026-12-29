@@ -28,7 +28,6 @@ def watcher_home(tmp_path, monkeypatch):
     monkeypatch.setattr(server, "_change_sigs", {})
     monkeypatch.setattr(server, "_change_checked_at", {})
     monkeypatch.setattr(server, "_change_broadcast_at", {})
-    monkeypatch.setattr(server, "_bot_relay_outbox_seen", {})
     monkeypatch.setattr(server, "_pairing_roots_cache", None, raising=False)
     monkeypatch.setattr(server, "_sessions_db_sig_cache", {})
     server._reset_change_notice_state()
@@ -579,6 +578,31 @@ def test_new_envelope_after_drain_fires_pending_again(watcher_home):
         ("bot_relay.outbox.pending", {}),
         ("bot_relay.outbox.pending", {}),
     ]
+
+
+@pytest.mark.parametrize("poll_after_drain", [True, False])
+def test_backdated_envelope_moved_into_outbox_fires_pending(watcher_home, poll_after_drain):
+    """A rename keeps the source file's mtime, so a newly pending envelope can be older than the
+    previous one; it must still fire once."""
+    home, events = watcher_home
+    outbox = home / "bot_relay" / "outbox"
+    outbox.mkdir(parents=True)
+    first = outbox / ("e" * 32 + ".json")
+    first.write_text("{}")
+    server._broadcast_watched_changes(now=0.0)
+
+    staged = home / ("f" * 32 + ".json")
+    staged.write_text("{}")
+    older_ns = first.stat().st_mtime_ns - 2_000_000_000
+    os.utime(staged, ns=(older_ns, older_ns))
+    first.unlink()  # the Desktop drained it
+    if poll_after_drain:
+        server._broadcast_watched_changes(now=10.0)
+
+    staged.rename(outbox / staged.name)  # new pending envelope, older mtime
+    server._broadcast_watched_changes(now=20.0)
+
+    assert _event_payloads(events, "bot_relay.outbox.pending") == [{}]
 
 
 def test_no_outbox_dir_never_fires_pending(watcher_home):
