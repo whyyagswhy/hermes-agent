@@ -103,6 +103,21 @@ class TestParseLoopArgs:
         assert p["prompt"] == "watch the queue"
         assert p["until"] == "queue depth reaches zero"
 
+    def test_times_flag_at_first_position(self):
+        from hermes_cli.loops import parse_loop_args
+
+        p = parse_loop_args("--times 3 5m check the build")
+        assert p["interval_seconds"] == 300
+        assert p["prompt"] == "check the build"
+        assert p["times"] == 3
+        assert p["error"] is None
+
+    def test_until_flag_at_first_position_is_not_swallowed_into_prompt(self):
+        from hermes_cli.loops import parse_loop_args
+
+        p = parse_loop_args("--until queue depth reaches zero")
+        assert p["error"] is not None
+
     def test_until_and_times_together(self):
         from hermes_cli.loops import parse_loop_args
 
