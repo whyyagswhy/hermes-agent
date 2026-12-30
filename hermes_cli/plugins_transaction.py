@@ -49,17 +49,21 @@ def publish_plugin(staged: Path, target: Path, old_metadata: dict, new_metadata:
     }))
 
 
-def consent_turning_on(target: Path, staged: Path, manifest: dict, *, interactive: bool) -> None:
+def consent_turning_on(target: Path, staged: Path, manifest: dict, *, interactive: bool,
+                       staged_active: bool | None = None) -> None:
     """An update that turns the inactive installed plugin *target* on (*staged* declares
     ``kind: model-provider``, which loads without a ``plugins.enabled`` entry) asks first in a terminal,
     like ``hermes plugins enable``; with nobody to ask it is refused. A *staged* declaring Python
     requirements gets this answer from the dependency question instead, which covers every requirement
-    of a plugin turning on."""
+    of a plugin turning on. *staged_active* is a ``staged_plugin_active(staged, target)`` answer the
+    caller already resolved for its own gate, so the selection is not read twice for the same question."""
     from hermes_cli import plugins_cmd as pc
     from pm.plugin_declarations import needs_workspace_member, read_python_declaration
     from pm.workspace import staged_plugin_active
 
-    if not staged_plugin_active(staged, target) or staged_plugin_active(target, target):
+    if staged_active is None:
+        staged_active = staged_plugin_active(staged, target)
+    if not staged_active or staged_plugin_active(target, target):
         return
     try:
         if needs_workspace_member(read_python_declaration(staged)) and interactive:
@@ -114,12 +118,13 @@ def _refresh_declared_dependencies(
             raise pc.PluginOperationError(
                 f"Node dependencies could not be refreshed: {reason}. "
                 "The installed plugin and active environment are unchanged.")
-    if not staged_plugin_active(staged, target):
+    staged_active = staged_plugin_active(staged, target)
+    if not staged_active:
         return  # a disabled plugin's deps are admitted (and consented) by `hermes plugins enable`
     before, after = read_python_declaration(target), read_python_declaration(staged)
     after_needs = needs_workspace_member(after)
     if not after_needs:
-        consent_turning_on(target, staged, manifest, interactive=interactive)
+        consent_turning_on(target, staged, manifest, interactive=interactive, staged_active=staged_active)
         return
     # A plugin this update turns on (e.g. it becomes a default-on model provider) never had its requirements
     # admitted: every one of them is new to the shared environment, however unchanged the manifest is.
