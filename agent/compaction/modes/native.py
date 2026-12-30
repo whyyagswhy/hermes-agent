@@ -1014,13 +1014,13 @@ def _attach_ready_checkpoint(agent: Any, messages: list[dict[str, Any]]) -> Opti
     """*messages* with the checkpoint prepared ahead (or the one still being written, once it lands) on the row
     it was asked for, or None: nothing fits, the server compacted later rows meanwhile, or the rows since it
     would by themselves fill the prompt to the trigger again."""
-    from agent.compaction.modes.prepared import PreparedCompaction
+    from agent.compaction.modes.prepared import PreparedCompaction, _take_over_parked_state
     from agent.model_metadata import estimate_request_tokens_rough
     from agent.turn_surface_tools import request_tools
     from session_rules.checkpoints import newest_checkpoint_carrier
 
     compressor = agent.context_compressor
-    state = compressor.prepared_compaction
+    state = _take_over_parked_state(compressor)
     if not isinstance(state, PreparedCompaction):
         return None
     state.restore(compressor)  # one the session's previous agent saved when it closed
