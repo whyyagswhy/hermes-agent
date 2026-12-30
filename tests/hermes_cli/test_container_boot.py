@@ -247,6 +247,33 @@ def test_profiles_default_subdir_is_skipped_with_warning(
     )
 
 
+def test_an_invalid_profile_dir_is_skipped_without_aborting_reconcile(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """One directory whose name is not a valid profile id (e.g. an archived copy with a
+    capital letter) is skipped with a warning, and every valid profile after it still
+    gets its s6 slot."""
+    import logging
+    caplog.set_level(logging.WARNING)
+    scandir = tmp_path / "run-service"; scandir.mkdir()
+    _make_profile(tmp_path, "alpha", state="running")
+    _make_profile(tmp_path, "beta-scaffold-20261113T003640Z", state="running")
+    _make_profile(tmp_path, "zeta", state="running")
+
+    actions = reconcile_profile_gateways(
+        hermes_home=tmp_path, scandir=scandir, dry_run=False,
+    )
+
+    assert [a.profile for a in _named_actions(actions)] == ["alpha", "zeta"]
+    assert (scandir / "gateway-alpha" / "run").exists()
+    assert (scandir / "gateway-zeta" / "run").exists()
+    assert not (scandir / "gateway-beta-scaffold-20261113T003640Z").exists()
+    assert any(
+        "beta-scaffold-20261113T003640Z" in record.message for record in caplog.records
+    )
+
+
 # ---------------------------------------------------------------------------
 # Dashboard-container role detection (skip reconcile on the dashboard)
 # ---------------------------------------------------------------------------
