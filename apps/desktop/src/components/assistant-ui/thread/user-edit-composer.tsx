@@ -686,6 +686,13 @@ export const UserEditComposer: FC<UserEditComposerProps> = ({ cwd, gateway, sess
   }
 
   const handlePaste = (event: ClipboardEvent<HTMLDivElement>) => {
+    // Pasting during an uncommitted IME composition belongs to the browser:
+    // rewriting the DOM/selection here duplicates the text and drops the
+    // preedit (#179701). Same guard as the main composer's paste handler.
+    if (composingRef.current) {
+      return
+    }
+
     const pastedText = sanitizeComposerInput(event.clipboardData.getData('text'))
 
     if (!pastedText || DATA_IMAGE_URL_RE.test(pastedText.trim())) {

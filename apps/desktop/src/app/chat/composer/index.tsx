@@ -967,6 +967,14 @@ export const ChatBar = memo(function ChatBar({
       })()
     }
 
+    // A paste during an uncommitted IME composition belongs to the browser:
+    // rewriting the DOM/selection here ends the composition with the pasted
+    // text, duplicating it and dropping the preedit (#179701). compositionend
+    // flushes the committed text into the draft.
+    if (composingRef.current) {
+      return
+    }
+
     // Trim surrounding whitespace so a copy that dragged along leading/trailing
     // blank lines (common when selecting from terminals, code blocks, web pages)
     // doesn't dump multiline padding into the composer. Internal newlines are
