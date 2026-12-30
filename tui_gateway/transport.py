@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass, field
+import _thread
 import contextlib
 import contextvars
 import errno
@@ -305,6 +306,34 @@ class FanoutTransport:
                     self._remove(peer)
                 return
 
+    def _run_drain(self, peer: _FanoutPeer) -> None:
+        # ``_thread.start_new_thread`` does not route an uncaught exception through
+        # ``threading.excepthook`` (the gateway's crash recorder), so record it here.
+        try:
+            self._drain(peer)
+        except Exception:
+            logger.exception("fanout subscriber writer failed")
+
+    def _start_drain(self, peer: _FanoutPeer) -> None:
+        """Start *peer*'s writer off the caller's thread without waiting for its bootstrap.
+
+        Called with ``self._lock`` released. ``Thread.start()`` waits until the new thread takes
+        the GIL; callers hold ``SessionEvents.lock`` across ``write`` while the gateway event loop
+        takes that same lock, so a stalled start wedged the loop until the liveness watchdog killed
+        the process (#179611). ``_thread.start_new_thread`` returns once the OS thread exists, and
+        the peer's bounded mailbox already holds every frame the writer must send.
+        """
+        try:
+            _thread.start_new_thread(self._run_drain, (peer,))
+        except Exception:
+            logger.warning("fanout subscriber writer could not start; retrying on the next frame", exc_info=True)
+            with self._lock:
+                peer.writing = False
+                if not peer.attached:
+                    # A detached overflow-notice peer is skipped by later writes; drop it instead
+                    # of leaving it stranded in ``_peers``.
+                    self._remove(peer)
+
     def _signal_overflow_detach(self, transport: Transport) -> None:
         # Outside the fanout lock: abort()/close() may re-enter contains/detach, and
         # a WS close must not stall the emit turn or other subscribers. WSTransport
@@ -328,6 +357,7 @@ class FanoutTransport:
         encoded = encoded or serialize_frame(obj, "fanout", logger)
         size = len(encoded.encode("utf-8", errors="surrogatepass"))
         overflowed: list[Transport] = []
+        starting: list[_FanoutPeer] = []
         with self._lock:
             for peer in list(self._peers):
                 if not peer.attached:
@@ -345,18 +375,18 @@ class FanoutTransport:
                             self._peers.append(peer)
                         if not peer.writing:
                             peer.writing = True
-                            threading.Thread(target=self._drain, args=(peer,),
-                                             name="tui-fanout", daemon=True).start()
+                            starting.append(peer)
                     continue
                 peer.pending.append(encoded)
                 peer.pending_bytes += size
                 if not peer.writing:
                     peer.writing = True
-                    threading.Thread(target=self._drain, args=(peer,),
-                                     name="tui-fanout", daemon=True).start()
+                    starting.append(peer)
             remaining = any(peer.attached for peer in self._peers)
         for transport in overflowed:
             self._signal_overflow_detach(transport)
+        for peer in starting:
+            self._start_drain(peer)
         return remaining
 
     def close(self) -> None:
