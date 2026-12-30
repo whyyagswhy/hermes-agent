@@ -189,6 +189,50 @@ def test_headless_smart_deny_increments_and_trips(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
+# Transport denials are not guardian verdicts and never trip the breaker
+# ---------------------------------------------------------------------------
+
+def test_transport_deny_does_not_count_toward_guardian_breaker(monkeypatch):
+    monkeypatch.setenv("HERMES_GATEWAY_SESSION", "1")
+    monkeypatch.delenv("HERMES_INTERACTIVE", raising=False)
+    monkeypatch.delenv("HERMES_CRON_SESSION", raising=False)
+    monkeypatch.delenv("HERMES_EXEC_ASK", raising=False)
+    monkeypatch.setattr(approval_context, "_get_approval_mode", lambda: "ask")
+    monkeypatch.setattr(A, "_YOLO_MODE_FROZEN", False)
+    monkeypatch.setattr(A, "_get_denial_breaker_threshold", lambda: 3)
+    monkeypatch.setattr(
+        A, "detect_dangerous_command",
+        lambda command: (True, "transport-breaker-danger", f"risk:{command}"),
+    )
+    monkeypatch.setattr(
+        approval_detection, "detect_dangerous_command",
+        lambda command: (True, "transport-breaker-danger", f"risk:{command}"),
+    )
+    monkeypatch.setattr(
+        A, "_present_with_selected_transport",
+        lambda **_kwargs: {"selected": True, "choice": "deny", "failure": None,
+                           "fallback": "builtin", "name": "phone"},
+    )
+
+    session_key = "transport-breaker-session"
+    token = approval_context.set_current_session_key(session_key)
+    A._reset_denials(session_key)
+    with A._lock:
+        A._permanent_approved.discard("transport-breaker-danger")
+        A._session_approved.get(session_key, set()).discard("transport-breaker-danger")
+    try:
+        for i in range(3):
+            result = _denied_terminal(f"dangerous transport {i}")
+            assert result["approved"] is False
+            assert "selected approval transport" in result["message"]
+            assert BREAKER_MARKER not in result["message"]
+        assert A._denial_tally.get(session_key, 0) == 0
+    finally:
+        approval_context.reset_current_session_key(token)
+        A._reset_denials(session_key)
+
+
+# ---------------------------------------------------------------------------
 # Eviction cap: the tally dict never grows past _DENIAL_TALLY_MAX_SESSIONS
 # ---------------------------------------------------------------------------
 
