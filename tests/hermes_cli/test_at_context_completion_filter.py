@@ -58,6 +58,35 @@ def test_composed_query_finds_decomposed_names(tmp_path, monkeypatch):
         assert unicodedata.normalize("NFD", "@file:Résumé.pdf") in texts, (word, texts)
 
 
+def test_at_bare_query_suggests_matching_folders(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    completer = SlashCommandCompleter()
+    monkeypatch.setattr(
+        completer, "_get_project_files", lambda: ["data/page.txt", "data/other.txt", "draft.txt", "extra.txt"])
+
+    completions = list(completer._context_completions("@d"))
+    texts = [c.text for c in completions]
+
+    assert "@folder:data/" in texts
+    assert "@file:draft.txt" in texts
+    assert "@file:data/page.txt" in texts
+    assert texts.count("@folder:data/") == 1
+    folder = next(c for c in completions if c.text == "@folder:data/")
+    assert folder.display_text == "data"
+
+
+def test_at_bare_query_suggests_each_nested_folder(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    completer = SlashCommandCompleter()
+    monkeypatch.setattr(completer, "_get_project_files", lambda: ["src/app/main.py", "src/lib/util.py"])
+
+    texts = [c.text for c in completer._context_completions("@s")]
+
+    assert "@folder:src/" in texts
+    assert "@folder:src/app/" in texts
+    assert "@folder:src/lib/" in texts
+
+
 def test_at_file_bare_without_colon_lists_files(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
 
