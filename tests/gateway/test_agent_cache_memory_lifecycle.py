@@ -204,3 +204,47 @@ class TestAgentCacheMemoryLifecycle:
             runner._housekeeping_executor.shutdown(wait=True)
         assert events == ["on_session_end", "shutdown"]
         assert not provider.writer.is_alive()
+
+
+def test_rebuilt_agent_waits_for_evicted_agents_memory_release():
+    """A fresh agent replacing an evicted one must not start its turn (and memory prefetch) while
+    the evicted agent's soft release is still flushing providers on its daemon thread (#179717)."""
+    from types import SimpleNamespace
+
+    from gateway.run_turn_runner import TurnRunner
+    from gateway.turn_context import TurnContext
+
+    key = "agent:main:telegram:dm:1"
+    runner = _make_runner()
+    runner._idle_compact_after_for_source = lambda *_: 0
+    evicted = SimpleNamespace(name="evicted")
+    runner._agent_cache[key] = (evicted, "old-sig", 0, "s1")
+    release_started, allow_release, release_finished = threading.Event(), threading.Event(), threading.Event()
+
+    def slow_release(agent):
+        assert agent is evicted
+        release_started.set()
+        assert allow_release.wait(10)
+        release_finished.set()
+
+    runner._release_evicted_agent_soft = slow_release
+    ctx = TurnContext(session_key=key, session_id="s1", run_generation=1, user_config={}, enabled_toolsets=[])
+    turn = TurnRunner(runner, ctx)
+    fresh = SimpleNamespace(name="fresh")
+    turn._build_fresh_agent = lambda *_: fresh
+    outcome = {}
+
+    def work():
+        outcome["result"] = turn._resolve_turn_agent({"model": "m", "runtime": {}}, "telegram", "", 10, None, {})
+
+    worker = threading.Thread(target=work)
+    worker.start()
+    try:
+        assert release_started.wait(10)
+        worker.join(timeout=0.5)
+        assert worker.is_alive(), "the rebuilt agent started its turn before the evicted agent finished releasing"
+    finally:
+        allow_release.set()
+        worker.join(timeout=10)
+    assert release_finished.is_set()
+    assert outcome["result"] == (fresh, False)

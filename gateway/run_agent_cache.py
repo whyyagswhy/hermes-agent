@@ -38,6 +38,8 @@ _defer_stop_durable_cleanups: ContextVar[Optional[list[tuple[Any, list[bool]]]]]
     "_defer_stop_durable_cleanups", default=None,
 )
 
+_SESSION_RELEASE_BARRIER_INIT_LOCK = threading.Lock()
+
 # Override fields layered onto runtime kwargs when non-None (partial overrides don't clobber defaults).
 _OVERRIDE_APPLY_KEYS = (
     "provider", "requested_provider", "api_key", "base_url", "api_mode", "credential_pool", "capabilities", "max_tokens",
@@ -986,21 +988,85 @@ class GatewayAgentCacheMixin:
         transcript is committed (``on_session_end``) before its clients go; a plain evict is not."""
         self._evict_cached_agent(session_key, commit_memory=True)
 
+    def _session_release_barrier(self):
+        barrier = getattr(self, "_session_release_barrier_state", None)
+        if barrier is None:
+            with _SESSION_RELEASE_BARRIER_INIT_LOCK:
+                barrier = getattr(self, "_session_release_barrier_state", None)
+                if barrier is None:
+                    barrier = (threading.Lock(), {})
+                    self._session_release_barrier_state = barrier
+        return barrier
+
+    def _register_session_release(self, session_key: Optional[str]) -> Optional[threading.Event]:
+        if session_key is None:
+            return None
+        done = threading.Event()
+        lock, pending = self._session_release_barrier()
+        with lock:
+            pending.setdefault(session_key, set()).add(done)
+        return done
+
+    def _finish_session_release(self, session_key: Optional[str], done: Optional[threading.Event]) -> None:
+        if done is None:
+            return
+        lock, pending = self._session_release_barrier()
+        with lock:
+            waiters = pending.get(session_key)
+            if waiters is not None:
+                waiters.discard(done)
+                if not waiters:
+                    pending.pop(session_key, None)
+        done.set()
+
+    def _wait_for_session_release(self, session_key: Optional[str], timeout: float = 20.0) -> bool:
+        """Wait (bounded) for soft releases already queued for this session to finish.
+
+        A rebuilt agent's memory prefetch runs on its own daemon thread; starting it while the evicted
+        agent's provider flush/shutdown is still running in the same profile can deadlock providers
+        that share per-thread state (e.g. a SQLite connection cached on the gateway worker thread), so
+        the next turn waits for the release it displaced (#179717)."""
+        if not session_key:
+            return True
+        lock, pending = self._session_release_barrier()
+        with lock:
+            waiters = tuple(pending.get(session_key, ()))
+        if not waiters:
+            return True
+        deadline = time.monotonic() + timeout
+        for done in waiters:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or not done.wait(remaining):
+                logger.warning(
+                    "Evicted agent release for session %s is still running after %.1fs; continuing the turn",
+                    session_key, timeout,
+                )
+                return False
+        return True
+
     def _spawn_release_thread(self, target, args: tuple, name: str, *, inline_fallback: bool,
                               session_key: Optional[str] = None) -> None:
         """Run a release on a daemon thread. ``inline_fallback`` runs it inline (best-effort) when no
         thread can start (interpreter shutdown); otherwise a spawn failure propagates, as on main.
         The thread runs inside the owning profile's scope (see ``_run_release_in_profile_scope``)."""
-        import contextvars
-        ctx = contextvars.copy_context()
+        from agent.memory_provider import spawn_context_thread
+
+        done = self._register_session_release(session_key)
+
+        def run_release() -> None:
+            try:
+                self._run_release_in_profile_scope(target, args, session_key)
+            finally:
+                self._finish_session_release(session_key, done)
+
         try:
-            threading.Thread(target=ctx.run, args=(self._run_release_in_profile_scope, target, args, session_key),
-                             daemon=True, name=name).start()
+            spawn_context_thread(run_release, name=name).start()
         except Exception:
             if not inline_fallback:
+                self._finish_session_release(session_key, done)
                 raise
             with suppress(Exception):
-                ctx.run(self._run_release_in_profile_scope, target, args, session_key)
+                run_release()
 
     def _run_release_in_profile_scope(self, target, args: tuple, session_key: Optional[str]) -> None:
         """Call ``target(*args)`` under the profile that OWNS ``session_key``.
@@ -1178,28 +1244,37 @@ class GatewayAgentCacheMixin:
             "Agent cache pressure: anon RSS %dMB over budget %dMB — evicting %d LRU session(s): %s",
             rss_mb, bounds.memory_high_mb, evicted_count, ", ".join(key for key, _ in plan),
         )
+        release_events = {key: self._register_session_release(key) for key, _ in plan}
+        from agent.memory_provider import spawn_context_thread
         try:
-            threading.Thread(target=self._release_pressure_batch, args=(plan,), daemon=True,
-                             name="agent-cache-pressure").start()
+            spawn_context_thread(self._release_pressure_batch, name="agent-cache-pressure",
+                                 args=(plan, release_events)).start()
         except Exception:
             # Thread spawn failed (interpreter shutdown): release inline, unguarded (as on main).
-            self._release_pressure_batch(plan)
+            self._release_pressure_batch(plan, release_events)
         # _release_pressure_batch drains `plan` in place (so the trim runs with no lingering agent
         # refs) — len(plan) is 0 once the daemon thread finishes, hence the pre-captured count.
         return evicted_count
 
-    def _release_pressure_batch(self, plan: list[tuple]) -> None:
+    def _release_pressure_batch(self, plan: list[tuple], release_events: Optional[dict] = None) -> None:
         """Release a pressure-evicted batch sequentially on one daemon thread, then ``malloc_trim`` so
         RSS actually falls. The plan is drained (``pop`` + ``del``), not iterated, so no local
         reference pins evicted agents during ``gc.collect`` + trim (else the valve over-evicts)."""
-        while plan:
-            key, agent = plan.pop(0)  # FIFO — evict LRU-first order preserved
-            try:
-                # Pressure sweeps run from the unscoped housekeeping watcher: enter each owner's scope.
-                self._run_release_in_profile_scope(self._commit_then_release_soft, (agent, key), key)
-            except Exception as _e:
-                logger.debug("Pressure release failed for %s: %s", key, _e)
-            del agent
+        release_events = dict(release_events or {})
+        try:
+            while plan:
+                key, agent = plan.pop(0)  # FIFO — evict LRU-first order preserved
+                try:
+                    # Pressure sweeps run from the unscoped housekeeping watcher: enter each owner's scope.
+                    self._run_release_in_profile_scope(self._commit_then_release_soft, (agent, key), key)
+                except Exception as _e:
+                    logger.debug("Pressure release failed for %s: %s", key, _e)
+                finally:
+                    self._finish_session_release(key, release_events.pop(key, None))
+                del agent
+        finally:
+            for key, done in release_events.items():
+                self._finish_session_release(key, done)
         with suppress(Exception):
             from hermes_cli.mem_trim import trim_memory
             trim_memory(force=True, reason="agent_cache_pressure")
