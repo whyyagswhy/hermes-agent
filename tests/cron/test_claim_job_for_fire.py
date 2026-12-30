@@ -375,3 +375,70 @@ def test_heartbeat_does_not_wait_on_the_fence_its_own_run_holds(temp_home, monke
         holder.join(timeout=5)
     assert result == {"owns": True}
     assert holder.is_alive() is False
+
+
+def test_remove_job_unlinks_its_fire_fence_lock(temp_home):
+    """A deleted job's fire-fence lock file must not stay behind in the cron dir."""
+    from cron import jobs
+
+    job = jobs.create_job(prompt="x", schedule="every 5m", name="lock-cleanup")
+    assert jobs.claim_job_for_fire(job["id"]) is True
+    cron_dir = temp_home / "cron"
+    assert len(list(cron_dir.glob(".fire-*.lock"))) == 1
+
+    assert jobs.remove_job(job["id"]) is True
+    assert list(cron_dir.glob(".fire-*.lock")) == []
+
+
+def test_remove_job_prunes_orphan_fire_fence_locks(temp_home):
+    """Lock files left by jobs that no longer exist are swept when a job is removed."""
+    import uuid
+
+    from cron import jobs
+
+    cron_dir = temp_home / "cron"
+    live = jobs.create_job(prompt="x", schedule="every 5m", name="keep-lock")
+    queued = jobs.create_job(prompt="x", schedule="every 5m", name="delete-lock")
+    assert jobs.claim_job_for_fire(live["id"]) is True
+    assert jobs.claim_job_for_fire(queued["id"]) is True
+
+    orphan = cron_dir / f".fire-{uuid.uuid5(uuid.NAMESPACE_URL, f'{cron_dir.resolve()}::deleted-long-ago').hex}.lock"
+    orphan.write_text("", encoding="utf-8")
+
+    assert jobs.remove_job(queued["id"]) is True
+    assert not orphan.exists()
+    assert len(list(cron_dir.glob(".fire-*.lock"))) == 1
+
+
+def test_shared_delete_path_prunes_fire_fence_locks(temp_home):
+    """Automatic removals (completed one-shots, wedged claims, etc.) also clear orphan locks."""
+    from cron import jobs
+
+    cron_dir = temp_home / "cron"
+    kept = jobs.create_job(prompt="x", schedule="every 5m", name="kept-lock")
+    dropped = jobs.create_job(prompt="x", schedule="every 5m", name="dropped-lock")
+    assert jobs.claim_job_for_fire(kept["id"]) is True
+    assert jobs.claim_job_for_fire(dropped["id"]) is True
+
+    remaining = [j for j in jobs.load_jobs() if j["id"] == kept["id"]]
+    jobs.save_jobs(remaining, removed_ids={dropped["id"]})
+
+    locks = sorted(p.name for p in cron_dir.glob(".fire-*.lock"))
+    assert locks == [jobs._fire_lock_path(cron_dir, kept["id"]).name]
+
+
+def test_held_fire_fence_lock_is_not_unlinked(temp_home):
+    """A lock file another thread still holds must survive an orphan sweep."""
+    from cron import jobs
+
+    cron_dir = temp_home / "cron"
+    live = jobs.create_job(prompt="x", schedule="every 5m", name="live-lock")
+    gone = jobs.create_job(prompt="x", schedule="every 5m", name="gone-lock")
+    orphan = jobs._fire_lock_path(cron_dir, gone["id"])
+
+    with jobs._fire_job_lock(gone["id"]):
+        assert orphan.exists()
+        assert jobs._prune_orphan_fire_locks([live["id"]]) == 0
+        assert orphan.exists()
+    assert jobs._prune_orphan_fire_locks([live["id"]]) == 1
+    assert not orphan.exists()

@@ -347,6 +347,74 @@ def _jobs_lock():
             _jobs_lock_state.load_stamp = None
 
 
+_FIRE_FENCE_PSEUDO_JOB_IDS = ("paused-drafts",)
+
+
+def _fire_lock_path(cron_dir: Path, job_id: str) -> Path:
+    """On-disk fire-fence lock file for *job_id* in *cron_dir*."""
+    lock_key = f"{cron_dir.resolve()}::{job_id}"
+    return cron_dir / f".fire-{uuid.uuid5(uuid.NAMESPACE_URL, lock_key).hex}.lock"
+
+
+def _unlink_idle_fire_lock(lock_path: Path) -> bool:
+    """Unlink *lock_path* only while no process holds its flock; returns True when removed.
+    Deleting a held lock would let a second process lock a fresh inode for the same job."""
+    lock_fd = None
+    try:
+        lock_fd = open(lock_path, "a+", encoding="utf-8")
+        if fcntl is not None:
+            if not _acquire_flock(lock_fd, 0):
+                return False
+            try:
+                lock_path.unlink()
+                return True
+            except OSError:
+                return False
+        locking = getattr(msvcrt, "locking", None)
+        nb_lock = getattr(msvcrt, "LK_NBLCK", None)
+        unlock = getattr(msvcrt, "LK_UNLCK", None)
+        if locking is None or nb_lock is None or unlock is None:
+            return False
+        try:
+            locking(lock_fd.fileno(), nb_lock, 1)
+        except OSError:
+            return False
+        with contextlib.suppress(OSError):
+            locking(lock_fd.fileno(), unlock, 1)
+        _release_flock(lock_fd)
+        lock_fd = None
+        try:
+            lock_path.unlink()
+            return True
+        except OSError:
+            return False
+    except OSError:
+        return False
+    finally:
+        if lock_fd is not None:
+            _release_flock(lock_fd)
+
+
+def _prune_orphan_fire_locks(live_job_ids: Collection[str]) -> int:
+    """Unlink fire-fence lock files whose job no longer exists; returns count removed."""
+    cron_dir = _current_cron_store().cron_dir
+    live = {_fire_lock_path(cron_dir, job_id).name
+            for job_id in (*live_job_ids, *_FIRE_FENCE_PSEUDO_JOB_IDS)}
+    try:
+        lock_files = list(cron_dir.glob(".fire-*.lock"))
+    except OSError:
+        return 0
+    removed = 0
+    for lock_path in lock_files:
+        if lock_path.name in live:
+            continue
+        if _unlink_idle_fire_lock(lock_path):
+            removed += 1
+        else:
+            logger.debug("Skipped held cron fire lock %s", lock_path.name)
+    return removed
+
+
 @contextlib.contextmanager
 def _fire_job_lock(job_id: str):
     """Serialize one job's owner mutations and external side effects. Unlike the global jobs lock
@@ -372,7 +440,7 @@ def _fire_job_lock(job_id: str):
 
     try:
         ensure_dirs()
-        lock_path = cron_dir / f".fire-{uuid.uuid5(uuid.NAMESPACE_URL, lock_key).hex}.lock"
+        lock_path = _fire_lock_path(cron_dir, job_id)
         lock_fd = None
         acquired = False
         try:
@@ -1649,6 +1717,12 @@ def save_jobs(
             from cron.job_definition import retire_paused_drafts
             retire_paused_drafts(_peek_jobs_unlocked(), removed_ids)
         _save_jobs_unlocked(jobs, removed_ids=removed_ids, replace=replace)
+        if removed_ids:
+            live_jobs = _peek_jobs_unlocked()
+            if live_jobs is not None:
+                _prune_orphan_fire_locks([
+                    str(j["id"]) for j in live_jobs if isinstance(j, dict) and j.get("id")
+                ])
 
 
 _MISSING = object()
