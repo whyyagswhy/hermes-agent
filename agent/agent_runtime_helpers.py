@@ -460,9 +460,10 @@ def sync_credential_pool_entry_id(agent) -> None:
     the stable entry ID can. Cleared when no pool is bound."""
     pool = getattr(agent, "_credential_pool", None)
     try:
-        agent._credential_pool_entry_id = (
-            pool.entry_id_for_api_key(getattr(agent, "api_key", None)) if pool is not None else None
-        )
+        from agent.credential_pool_plugin import init_fallback_pool_entry
+        entry_id = pool.entry_id_for_api_key(getattr(agent, "api_key", None)) if pool is not None else None
+        row = init_fallback_pool_entry(agent, pool) if pool is not None and entry_id is None else None
+        agent._credential_pool_entry_id = entry_id or (row.id if row is not None else None)
     except Exception:
         agent._credential_pool_entry_id = None
 
@@ -477,9 +478,8 @@ def _failed_credential_identity(agent, pool) -> tuple[Optional[str], Optional[st
     """``(api_key_hint, credential_id)`` of the key actually dispatched, not ``pool.current()``:
     the shared pointer often points at a different healthy entry, and marking it exhausted
     can take the whole pool offline from one 429."""
-    api_key_hint = getattr(agent, "api_key", None) or None
-    raw_id = getattr(agent, "_credential_pool_entry_id", None)
-    credential_id = raw_id if isinstance(raw_id, str) and raw_id else None
+    from agent.credential_pool_plugin import failed_credential_identity
+    api_key_hint, credential_id = failed_credential_identity(agent, pool)
     if not api_key_hint:
         cur = pool.current()
         if cur:

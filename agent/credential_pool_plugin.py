@@ -261,6 +261,35 @@ def carry_pool_entry(client: Any, async_client: Any) -> Any:
     return async_client
 
 
+def init_fallback_pool_entry(agent: Any, pool: Any) -> Any:
+    """The pool row an init-time fallback client holds, remembered at resolution when the client
+    hides its login (#177625); None when the agent recorded none, the key changed from the hidden
+    placeholder, or *pool* no longer has that row."""
+    marker = getattr(agent, "_init_fallback_pool_entry", None)
+    if pool is None or not (isinstance(marker, tuple) and len(marker) == 3 and marker[1]):
+        return None
+    provider, entry_id, placeholder = marker
+    if getattr(agent, "api_key", None) != placeholder:
+        return None
+    pool_provider = str(getattr(pool, "provider", "") or getattr(agent, "provider", "")).strip().lower()
+    if str(provider).strip().lower() != pool_provider:
+        return None
+    return next((e for e in pool.entries() if e.id == entry_id), None)
+
+
+def failed_credential_identity(agent: Any, pool: Any) -> tuple[Any, Any]:
+    """``(api_key_hint, credential_id)`` for a pool failure, using the remembered row's login when
+    the agent's ``api_key`` is a hidden client's placeholder (#179477)."""
+    api_key_hint = getattr(agent, "api_key", None) or None
+    raw_id = getattr(agent, "_credential_pool_entry_id", None)
+    credential_id = raw_id if isinstance(raw_id, str) and raw_id else None
+    row = init_fallback_pool_entry(agent, pool)
+    if (row is not None and credential_id in (None, row.id)
+            and not any(e.runtime_api_key == api_key_hint for e in pool.entries())):
+        return row.runtime_api_key, row.id
+    return api_key_hint, credential_id
+
+
 def client_login(client: Any) -> Any:
     """The key *client* sends: its own ``api_key``, or the login of the pool row it was built with."""
     provider, entry_id = client_pool_entry(client)

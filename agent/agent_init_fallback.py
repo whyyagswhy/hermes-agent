@@ -82,6 +82,11 @@ def walk_init_fallback_chain(agent, fallback_model, *, primary: Optional[tuple[A
             refused.append((fb_provider, "no usable credentials"))
             continue
         agent._fallback_activated = True
+        from agent.credential_pool_plugin import client_pool_entry
+        _pool_entry = client_pool_entry(fb_client)
+        agent._init_fallback_pool_entry = (
+            (*_pool_entry, getattr(fb_client, "api_key", None)) if _pool_entry[1] else None
+        )
         # Shown at turn start ("⚠️ Provider fallback: X unavailable; using Y"): the user must see which provider
         # answers. The gateway and TUI replace it with their own when they switched before building the agent.
         agent._pending_fallback_notice = pre_agent_fallback_notice(primary_provider, primary_model, fb_provider, fb["model"])
@@ -164,10 +169,14 @@ def bind_init_fallback_runtime(agent) -> None:
     """
     from agent.chat_completion_helpers import _rebind_fallback_credential_pool
     from agent.credential_auth_recovery import _entry_for
+    from agent.credential_pool_plugin import init_fallback_pool_entry
     _rebind_fallback_credential_pool(agent, agent.provider, agent.model)
     pool, key = getattr(agent, "_credential_pool", None), getattr(agent, "api_key", None)
     static_key = isinstance(key, str) and bool(key)
-    if pool is not None and not (static_key and _entry_for(pool, None, key) is not None):
+    entry = _entry_for(pool, None, key) if pool is not None and static_key else None
+    if entry is None and pool is not None:
+        entry = init_fallback_pool_entry(agent, pool)
+    if pool is not None and entry is None:
         pool_provider = getattr(pool, "provider", None) or agent.provider
         if static_key:
             from agent.turn_failure_copy import auth_add_command
@@ -181,6 +190,8 @@ def bind_init_fallback_runtime(agent) -> None:
                 "Fallback %s/%s does not use a static key (e.g. it mints a per-request token), so the %s "
                 "credential pool is not used for rotation.", agent.provider, agent.model, pool_provider)
         agent._credential_pool = agent._credential_pool_entry_id = None
+    elif entry is not None:
+        agent._credential_pool_entry_id = entry.id
     agent._use_prompt_caching, agent._use_native_cache_layout = agent._anthropic_prompt_cache_policy()
 
 

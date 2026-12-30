@@ -328,3 +328,53 @@ def test_bind_init_fallback_runtime_keeps_only_a_pool_that_holds_the_key(caplog,
     assert (agent._credential_pool is pool) is kept
     warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
     assert [m for m in warnings if remedy and remedy in m] if remedy else not warnings
+
+
+def test_init_fallback_keeps_pool_for_client_that_hides_its_pooled_login(caplog):
+    """#179477: a fallback plugin client exposes a placeholder ``api_key`` and remembers its pool
+    row on the client (#177625). The init-time binding must keep that rung's pool and rotate from
+    the remembered row instead of unbinding it because the placeholder matches no pool row."""
+    from agent.credential_pool import CredentialPool, PooledCredential
+    provider = "claude-subscription-directsdk-experimental"
+    pool = CredentialPool(provider, [
+        PooledCredential(provider=provider, id="row-a", label="login-a", auth_type="oauth_external", priority=0,
+                         source="manual", access_token="pooled-login-a"),
+        PooledCredential(provider=provider, id="row-b", label="login-b", auth_type="oauth_external", priority=1,
+                         source="manual", access_token="pooled-login-b"),
+    ])
+    fb = _mock_client(api_key="external-process", base_url="https://fb.example.com/v1")
+    fb._hermes_pool_entry = (provider, "row-a")
+
+    def fake_resolve(provider_name, model=None, raw_codex=False,
+                     explicit_base_url=None, explicit_api_key=None):
+        return (fb, "claude-sonnet-5-6") if provider_name == provider else (None, None)
+
+    with caplog.at_level("WARNING", logger="run_agent"), \
+         patch("agent.auxiliary_client.resolve_provider_client", side_effect=fake_resolve), \
+         patch("agent.custom_entry_pool.load_route_pool", return_value=pool), \
+         patch("tools.schemas.get_tool_definitions", return_value=_make_tool_defs()), \
+         patch("tools.schemas.check_toolset_requirements", return_value={}), \
+         patch("agent.process_bootstrap.OpenAI", return_value=MagicMock()):
+        agent = AIAgent(
+            provider="openai-codex", model="gpt-5.4", api_key=None, base_url=None,
+            credential_pool=CredentialPool("openai-codex", []),
+            quiet_mode=True, skip_context_files=True, skip_memory=True,
+            fallback_model=[{"provider": provider, "model": "claude-sonnet-5-6"}],
+        )
+        assert (agent.provider, agent.model) == (provider, "claude-sonnet-5-6")
+        assert agent.api_key == "external-process"
+        assert agent._credential_pool is pool
+        assert agent._credential_pool_entry_id == "row-a"
+        warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+        assert not [m for m in warnings if "credential pool" in m]
+        from agent.agent_runtime_helpers import _failed_credential_identity, sync_credential_pool_entry_id
+        api_key_hint, credential_id = _failed_credential_identity(agent, pool)
+        rotated = pool.mark_exhausted_and_rotate(status_code=429, api_key_hint=api_key_hint,
+                                                 credential_id=credential_id)
+        assert rotated is not None and rotated.id == "row-b"
+        # A later real key outside the pool must not re-stamp the remembered row or trust its id.
+        agent.api_key = "explicit-outside-key"
+        agent._credential_pool_entry_id = "row-b"
+        assert _failed_credential_identity(agent, pool) == ("explicit-outside-key", "row-b")
+        sync_credential_pool_entry_id(agent)
+        assert agent._credential_pool_entry_id is None
