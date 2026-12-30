@@ -309,9 +309,14 @@ def _resolve_openrouter_runtime(
 
 def _bedrock_endpoint(bedrock_cfg: Any, model: str) -> tuple[str, str]:
     """``(region, base_url)`` startup calls *model* at: ``bedrock.region`` in config.yaml → env → us-east-1 (the adapter's
-    order), on Mantle for bare in-Region OpenAI ids and on bedrock-runtime for the rest."""
+    order), on Mantle for bare in-Region OpenAI ids and on bedrock-runtime for the rest. ``BEDROCK_BASE_URL`` overrides
+    the computed endpoint."""
     from agent.bedrock_adapter import bedrock_openai_base_url, bedrock_openai_uses_mantle, resolve_bedrock_runtime_region
+    rp = _rp()
     region = resolve_bedrock_runtime_region({"bedrock": bedrock_cfg})
+    override = rp.provider_env_base_url(rp.PROVIDER_REGISTRY["bedrock"]).rstrip("/")
+    if override:
+        return region, override
     return region, (bedrock_openai_base_url(region) if bedrock_openai_uses_mantle(model)
                     else f"https://bedrock-runtime.{region}.amazonaws.com")
 
@@ -450,7 +455,8 @@ def _stored_endpoints(rp, requested: str) -> set[str]:
     if registered is None:
         return set()
     if route == "bedrock":
-        return {f"https://bedrock-runtime.{resolve_bedrock_runtime_region()}.amazonaws.com"}
+        override = rp.provider_env_base_url(registered).rstrip("/")
+        return {override or f"https://bedrock-runtime.{resolve_bedrock_runtime_region()}.amazonaws.com"}
     key = next((value for name in registered.api_key_env_vars if (value := get_env_value_prefer_dotenv(name))), "")
     default, env_url = registered.inference_base_url or "", rp.provider_env_base_url(registered)
     derived = (cached_zai_base_url(key, default) if route == "zai" and key and not env_url
@@ -529,6 +535,8 @@ def _preview_named(rp, requested: str, model: str, entry: dict[str, Any]) -> set
 def _preview_bedrock(rp, model: str) -> set[str]:
     from agent.bedrock_adapter import bedrock_openai_base_url, bedrock_openai_uses_mantle, resolve_bedrock_runtime_region
 
+    if override := rp.provider_env_base_url(rp.PROVIDER_REGISTRY["bedrock"]).rstrip("/"):
+        return {override}
     if not bedrock_openai_uses_mantle(model) or rp.auth_mod.read_credential_pool("bedrock"):
         return {""}
     return {bedrock_openai_base_url(resolve_bedrock_runtime_region())}

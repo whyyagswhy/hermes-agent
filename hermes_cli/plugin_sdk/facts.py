@@ -127,6 +127,9 @@ def _builtin_endpoint(provider: str, model: str, config: Mapping[str, object]) -
     from hermes_cli.runtime_provider_backends import _openrouter_endpoint
 
     if provider == "bedrock":
+        override = provider_env_base_url(PROVIDER_REGISTRY["bedrock"]).rstrip("/")
+        if override:
+            return "", override
         mantle = bedrock_openai_uses_mantle(model)
         return "", bedrock_openai_base_url(resolve_bedrock_runtime_region()) if mantle else ""
     if provider == "custom":
