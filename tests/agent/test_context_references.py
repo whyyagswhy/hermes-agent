@@ -767,6 +767,23 @@ def test_file_line_range_is_applied_before_oversized_fallback(tmp_path: Path):
     assert "too large to inline safely" not in result.message
 
 
+def test_reversed_line_range_falls_back_to_whole_file(tmp_path: Path):
+    from agent.context_references import preprocess_context_references
+
+    payload = tmp_path / "range-notes.txt"
+    payload.write_text("First line\nSecond line\nThird line\nFourth line\n", encoding="utf-8")
+
+    result = preprocess_context_references(
+        f"Inspect @file:{payload.name}:3-1",
+        cwd=tmp_path,
+        context_length=10_000,
+    )
+
+    assert result.expanded
+    assert not result.blocked
+    assert "First line\nSecond line\nThird line\nFourth line" in result.message
+
+
 def test_oversized_file_refused_without_full_read(tmp_path: Path, monkeypatch):
     from agent import context_references
     from agent.context_references import preprocess_context_references

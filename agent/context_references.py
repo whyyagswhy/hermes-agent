@@ -872,7 +872,11 @@ def _parse_file_reference_value(value: str) -> tuple[str, int | None, int | None
     start = m and m.group("start")
     if not start:  # no line range: the whole value is the (possibly quoted) path
         return _strip_reference_wrappers(value), None, None
-    return m.group("qpath") or m.group("path"), int(start), int(m.group("end") or start)
+    first_line, last_line = int(start), int(m.group("end") or start)
+    target = m.group("qpath") or m.group("path")
+    if first_line < 1 or last_line < first_line:  # invalid ranges are ignored
+        return target, None, None
+    return target, first_line, last_line
 
 
 def _is_binary_file(path: Path) -> bool:
