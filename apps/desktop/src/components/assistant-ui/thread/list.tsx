@@ -286,7 +286,7 @@ export function buildGroups(signature: string): MessageGroup[] {
   }
 
   const messages = signature.split('\n').map(row => {
-    const [index, id, role, weight] = row.split(':')
+    const [index, id, role, weight] = row.split('\t')
 
     return { id, index: Number(index), role, weight: Number(weight) || 1 }
   })
@@ -960,7 +960,7 @@ const ThreadMessageListInner: FC<ThreadMessageListProps> = ({
   // every tick (measured: 540 wasted Block renders per explain() sample with
   // two threads streaming).
   const structuralSignature = useAuiState(s =>
-    s.thread.messages.map((message, index) => `${index}:${message.id}:${responseMessageRole(message)}`).join('\n')
+    s.thread.messages.map((message, index) => `${index}\t${message.id}\t${responseMessageRole(message)}`).join('\n')
   )
 
   const weightSignature = useAuiState(s =>

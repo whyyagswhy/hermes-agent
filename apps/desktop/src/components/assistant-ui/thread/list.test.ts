@@ -94,10 +94,10 @@ describe('subscribeToThreadForeground', () => {
   })
 })
 
-// Signature rows are `${index}:${id}:${role}:${weight}` (see the useAuiState
+// Signature rows are `${index}\t${id}\t${role}\t${weight}` (see the useAuiState
 // selector in list.tsx).
 const signature = (rows: [string, string, number][]) =>
-  rows.map(([id, role, weight], index) => `${index}:${id}:${role}:${weight}`).join('\n')
+  rows.map(([id, role, weight], index) => `${index}\t${id}\t${role}\t${weight}`).join('\n')
 
 describe('transcriptPaneBudget', () => {
   it('uses a fixed live-tail budget while hidden instead of charging every mounted transcript', () => {
@@ -168,9 +168,17 @@ describe('buildGroups', () => {
   })
 
   it('defaults a missing/zero weight to 1', () => {
-    const groups = buildGroups('0:a:assistant:0')
+    const groups = buildGroups('0\ta\tassistant\t0')
 
     expect(groups).toEqual([{ id: 'a', index: 0, kind: 'standalone', weight: 1 }])
+  })
+
+  it('keeps a message id that contains colons intact', () => {
+    const groups = buildGroups(signature([['live-tool:clarify-message:1', 'assistant', 2]]))
+
+    expect(groups).toEqual([
+      { id: 'live-tool:clarify-message:1', index: 0, kind: 'standalone', weight: 2 }
+    ])
   })
 })
 
