@@ -10,7 +10,11 @@ import pytest
 
 from agent.anthropic_thinking_policy import anthropic_thinking_route, route_replays_prior_thinking
 
-MINIMAX_URLS = ("https://api.minimaxi.com/anthropic", "https://api.minimax.io/anthropic")
+MINIMAX_URLS = (
+    "https://api.minimaxi.com/anthropic",
+    "https://api.minimax.io/anthropic",
+    "https://api.minimax.cn/anthropic",
+)
 
 
 @pytest.mark.parametrize("url", MINIMAX_URLS)

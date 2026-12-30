@@ -56,7 +56,11 @@ _ATTEMPT_EXHAUSTED: dict[_AttemptKind, tuple[str, str]] = {
 # overflow (request ≈ window) never lands below half.
 _UNEXPLAINED_REJECTION_FRACTION = 0.5
 
-_MINIMAX_ANTHROPIC_URLS = ("https://api.minimax.io/anthropic", "https://api.minimaxi.com/anthropic")
+_MINIMAX_ANTHROPIC_URLS = (
+    "https://api.minimax.io/anthropic",
+    "https://api.minimaxi.com/anthropic",
+    "https://api.minimax.cn/anthropic",
+)
 
 
 def _pass_proved_nothing(agent: Any) -> bool:
