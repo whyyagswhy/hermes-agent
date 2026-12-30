@@ -260,13 +260,14 @@ class DeferredEngineNotice:
 
 class CompactionLifecycle:
     """Owns the one-shot terminal edge of the compaction status lifecycle and of the engine's attempt.
-    ``commit_status`` is rebound to "committed" only on success and read at ``complete()`` time, so abort
-    paths keep the terminal edge suppressed."""
+    ``commit_status`` is rebound to "committed" only on success and read at ``complete()`` time, so commit
+    paths emit the success edge and non-committing paths emit the abort edge."""
 
     def __init__(self, agent: EngineOwner, status_emitted: bool, *, deferred: bool,
-                 emit_done: Callable[[], None]) -> None:
+                 emit_done: Callable[[], None], emit_aborted: Callable[[], None] | None = None) -> None:
         self._agent = agent
         self._emit_done = emit_done
+        self._emit_aborted = emit_aborted
         self.status_emitted = status_emitted
         self._done_emitted = False
         self.commit_status = "aborted"
@@ -293,8 +294,15 @@ class CompactionLifecycle:
             return
         self._done_emitted = True
         self._end_engine_attempt()
-        # Suppressed start → no terminal edge. Non-compacting aborts (lock contender,
-        # cancelled fence) opt in via force_terminal so clients can retire their phase.
+        # Suppressed start → no terminal edge. A committed attempt closes with the
+        # success edge; every other announced attempt needs a closing edge, or a
+        # viewer holds the compacting phase until the next model stream delta.
+        # force_terminal keeps the legacy done edge for callers with no abort edge.
         # Failure warnings go through _emit_warning and are never suppressed here.
-        if self.status_emitted and (self.commit_status == "committed" or force_terminal):
-            self._emit_done()
+        if self.status_emitted:
+            if self.commit_status == "committed":
+                self._emit_done()
+            elif self._emit_aborted is not None:
+                self._emit_aborted()
+            elif force_terminal:
+                self._emit_done()

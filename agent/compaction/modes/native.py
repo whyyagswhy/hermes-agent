@@ -1036,8 +1036,8 @@ def _compress_context_via_codex_app_server(
     from agent.compaction.ui.telemetry import _emit_bypassed_attempt_telemetry
     from agent.context_engine import ContextEngine  # the pre-package flat module defines it too
     from agent.compaction.conversation_compression import (
-        COMPACTION_STATUS, _CompressionActivityHeartbeat, _emit_compaction_done, _existing_system_prompt,
-        _reset_read_dedup_caches, _swallow,
+        COMPACTION_STATUS, _CompressionActivityHeartbeat, _emit_compaction_aborted, _emit_compaction_done,
+        _existing_system_prompt, _reset_read_dedup_caches, _swallow,
     )
     from agent.session_activity import compaction_persists_session_activity
 
@@ -1084,6 +1084,7 @@ def _compress_context_via_codex_app_server(
         result = codex_session.compact_thread()
     except BaseException as exc:
         _activity_heartbeat.stop("context compression failed")
+        _emit_compaction_aborted(agent)
         # Same class shape as the Hermes route's raising exits; the caller still gets the original error.
         _record("aborted", f"exception:{type(exc).__name__}")
         raise
@@ -1095,6 +1096,7 @@ def _compress_context_via_codex_app_server(
     if failed:
         with contextlib.suppress(Exception):
             agent._emit_warning(f"⚠ Codex app-server compaction failed: {result.error}")
+        _emit_compaction_aborted(agent)
         # The transcript is returned unchanged, so the session is still over
         # threshold. Without a brake the next turn retries immediately.
         _record_codex_compaction_failure(agent, str(result.error or "compaction interrupted"))
@@ -1115,7 +1117,6 @@ def _compress_context_via_codex_app_server(
     )
     existing_prompt = _existing_system_prompt(agent, system_message)
     _record("committed", None, method="provider")
-    # Terminal edge only on success — failure/interrupt paths above return
-    # without it, matching the main compress_context() gating.
+    # Failure/interrupt paths above closed their phase with the aborted edge.
     _emit_compaction_done(agent)
     return messages, existing_prompt

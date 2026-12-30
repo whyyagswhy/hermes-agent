@@ -250,7 +250,7 @@ def test_lock_contender_preserves_terminal_compaction_lifecycle(tmp_path: Path) 
     unless ``compression.progress_notices`` is enabled.  The low-level event
     must remain available so the desktop can retire its compaction phase.
     """
-    from agent.compaction.conversation_compression import COMPACTION_DONE_STATUS
+    from agent.compaction.conversation_compression import COMPACTION_ABORTED_STATUS
 
     db = storage_handle(tmp_path)
     session_id = "LOCK_CONTENDER_STATUS_TEST"
@@ -270,7 +270,7 @@ def test_lock_contender_preserves_terminal_compaction_lifecycle(tmp_path: Path) 
 
     assert returned is messages
     assert getattr(agent, "_compression_skipped_due_to_lock", None) == "winner"
-    assert status_events.count(("compacted", COMPACTION_DONE_STATUS)) == 1
+    assert status_events.count(("compacted", COMPACTION_ABORTED_STATUS)) == 1
 
 def test_failed_in_place_split_does_not_announce_compaction_complete(tmp_path: Path) -> None:
     """An in-place persistence failure must not emit a completion edge."""

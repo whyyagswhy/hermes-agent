@@ -122,6 +122,7 @@ COMPACTION_HEARTBEAT_STATUS = CompactionProgressText(
 )
 
 COMPACTION_DONE_STATUS = "✓ Context compaction complete — continuing turn..."
+COMPACTION_ABORTED_STATUS = "↩ Context compaction skipped — continuing turn..."
 
 
 def _strip_marker_for_comparison(msgs: Any) -> Any:
@@ -178,6 +179,15 @@ def _emit_compaction_done(agent: Any) -> None:
         status_callback("compacted", COMPACTION_DONE_STATUS)
 
 
+def _emit_compaction_aborted(agent: Any) -> None:
+    """Emit the closing edge for an attempt that ended without committing, so viewers leave the compacting phase."""
+    status_callback = agent.status_callback if isinstance(agent, NoticeSink) else None
+    if not status_callback:
+        return
+    with _swallow('status_callback error in compaction abort', exc_info=True):
+        status_callback("compacted", COMPACTION_ABORTED_STATUS)
+
+
 # Every ROUTINE compression status line lives here: suppressed on chat platforms
 # by _TELEGRAM_NOISY_STATUS_RE (gateway/run.py); update that regex + telegram
 # noise test when rewording. Failure notices and /compress feedback: NOT here.
@@ -215,7 +225,7 @@ CONTEXT_OVERFLOW_BLOCKED_WARNING_TEMPLATE = (
 
 # Formatted from the same constants the emission sites use, so noise-filter tests exercise the ACTUAL wording.
 ROUTINE_COMPRESSION_STATUS_SAMPLES = (
-    COMPACTION_STATUS, COMPACTION_HEARTBEAT_STATUS, COMPACTION_DONE_STATUS,
+    COMPACTION_STATUS, COMPACTION_HEARTBEAT_STATUS, COMPACTION_DONE_STATUS, COMPACTION_ABORTED_STATUS,
     PRE_API_COMPRESSION_STATUS_TEMPLATE.format(tokens=123456),
     PREFLIGHT_COMPRESSION_STATUS_TEMPLATE.format(tokens=120000, threshold=100000),
     IDLE_COMPACTION_STATUS_TEMPLATE.format(idle_seconds=3600, tokens=120000),
@@ -1509,7 +1519,10 @@ def _announce_compression_start(
         )
     if status:
         agent._emit_status(status)
-    return CompactionLifecycle(agent, bool(status), deferred=deferred, emit_done=lambda: _emit_compaction_done(agent))
+    return CompactionLifecycle(
+        agent, bool(status), deferred=deferred, emit_done=lambda: _emit_compaction_done(agent),
+        emit_aborted=lambda: _emit_compaction_aborted(agent),
+    )
 
 
 def compress_context(
@@ -1792,6 +1805,7 @@ def compress_context(
 
 
 __all__ = [
+    "COMPACTION_ABORTED_STATUS",
     "COMPACTION_DONE_STATUS",
     "COMPACTION_HEARTBEAT_STATUS",
     "COMPACTION_STATUS",

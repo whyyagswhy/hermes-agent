@@ -5,7 +5,12 @@ import pytest
 
 from agent.codex_runtime import _record_codex_app_server_compaction
 from agent.session_activity import ActivityProvenance
-from agent.compaction.conversation_compression import COMPACTION_DONE_STATUS, COMPACTION_STATUS, compress_context
+from agent.compaction.conversation_compression import (
+    COMPACTION_ABORTED_STATUS,
+    COMPACTION_DONE_STATUS,
+    COMPACTION_STATUS,
+    compress_context,
+)
 from agent.transports.codex_app_server_session import TurnResult
 
 
@@ -96,6 +101,12 @@ class DummyAgent:
     def event_callback(self, name, payload):
         self.events.append((name, payload))
 
+    def _warn_uncompressed_context_overflow(self, *args, **kwargs):
+        pass
+
+    def _clear_context_overflow_warn(self):
+        pass
+
 
 def test_codex_app_server_native_auto_mode_leaves_thread_compaction_to_codex():
     agent = DummyAgent(
@@ -178,6 +189,7 @@ def test_codex_app_server_compression_failure_preserves_bookkeeping():
     assert agent.status_events == [
         ("lifecycle", COMPACTION_STATUS),
         ("warn", "⚠ Codex app-server compaction failed: compact failed"),
+        ("compacted", COMPACTION_ABORTED_STATUS),
     ]
 
 

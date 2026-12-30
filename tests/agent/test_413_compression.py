@@ -17,7 +17,11 @@ from unittest.mock import MagicMock, patch
 
 
 from agent.compaction.context_compressor import SUMMARY_PREFIX, _DB_PERSISTED_MARKER
-from agent.compaction.conversation_compression import COMPACTION_DONE_STATUS, COMPACTION_STATUS
+from agent.compaction.conversation_compression import (
+    COMPACTION_ABORTED_STATUS,
+    COMPACTION_DONE_STATUS,
+    COMPACTION_STATUS,
+)
 from persistence_assembly import open_persistence, profile_scope
 from run_agent import AIAgent
 import run_agent
@@ -534,7 +538,7 @@ class TestPreflightCompression:
             pytest.raises(ValueError),
         ):
             agent._compress_context([{"role": "user", "content": "hello"}], "system prompt", approx_tokens=1234)
-        assert events == [("lifecycle", COMPACTION_STATUS), ("compacted", COMPACTION_DONE_STATUS)]
+        assert events == [("lifecycle", COMPACTION_STATUS), ("compacted", COMPACTION_ABORTED_STATUS)]
 
     def test_compress_context_emits_one_terminal_status_when_lock_is_unavailable(self, agent):
         """A rejected lock must retire the started desktop compaction phase."""
@@ -553,7 +557,7 @@ class TestPreflightCompression:
         assert compressed is messages
         assert prompt == "You are helpful."
         assert [event for event, _ in events] == ["lifecycle", "warn", "compacted"]
-        assert events[-1] == ("compacted", COMPACTION_DONE_STATUS)
+        assert events[-1] == ("compacted", COMPACTION_ABORTED_STATUS)
 
     def test_compress_context_does_not_emit_completion_after_an_abort(self, agent):
         """An aborted summary must not claim that compaction completed."""
@@ -572,8 +576,26 @@ class TestPreflightCompression:
 
         assert compressed is messages
         assert prompt == "You are helpful."
-        assert [event for event, _ in events] == ["lifecycle", "warn"]
+        assert [event for event, _ in events] == ["lifecycle", "warn", "compacted"]
         assert ("compacted", COMPACTION_DONE_STATUS) not in events
+        assert events[-1] == ("compacted", COMPACTION_ABORTED_STATUS)
+
+    def test_compress_context_clears_compacting_status_when_no_progress(self, agent):
+        """An automatic attempt that returns the transcript unchanged must retire the compacting phase."""
+        agent.compression_enabled = False
+        events = []
+        agent.status_callback = lambda event, message: events.append((event, message))
+        messages = [{"role": "user", "content": "hello"}]
+
+        with patch.object(
+            agent.context_compressor, "compress", side_effect=lambda current_messages, **_kwargs: current_messages
+        ):
+            compressed, prompt = agent._compress_context(messages, "system prompt", force=True)
+
+        assert compressed is messages
+        assert prompt == "You are helpful."
+        assert [event for event, _ in events] == ["lifecycle", "compacted"]
+        assert events[-1] == ("compacted", COMPACTION_ABORTED_STATUS)
 
     def test_compression_reuses_cached_prompt_when_memory_snapshot_is_unchanged(self, agent):
         """A byte-equal rebuild must keep the EXACT cached prompt object.
