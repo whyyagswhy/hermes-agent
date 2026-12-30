@@ -512,22 +512,37 @@ async def _discover_all(new_servers: dict[str, dict]) -> None:
     cap = _discovery_connect_concurrency()
     semaphore = asyncio.Semaphore(cap) if cap > 0 else None
 
+    recorded_failure = object()
+
+    def _record_and_log_failure(name: str, exc: BaseException, cfg: Optional[Mapping[str, Any]]) -> None:
+        command = cfg.get("command") if isinstance(cfg, Mapping) else None
+        message = _note_connect_failure(name, exc, cfg)
+        logger.warning("Failed to connect to MCP server '%s'%s: %s%s",
+                       name, f" (command={command})" if command else "", message,
+                       _stderr_tail_note(name))
+
     async def _connect_bounded(name: str, cfg: dict):
-        if semaphore is None:
-            return await _discover_and_register_server(name, cfg)
-        async with semaphore:
-            return await _discover_and_register_server(name, cfg)
+        try:
+            if semaphore is None:
+                return await _discover_and_register_server(name, cfg)
+            async with semaphore:
+                return await _discover_and_register_server(name, cfg)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # health: allow BLE001 -- record this server's failure before a pass deadline can hide it
+            # Recorded here, not after gather(): a pass deadline cancels the gather and would
+            # otherwise replace a specific render/connect failure with the generic timeout.
+            _record_and_log_failure(name, exc, cfg)
+            return recorded_failure
 
     results = await asyncio.gather(
         *(_connect_bounded(name, cfg) for name, cfg in new_servers.items()),
         return_exceptions=True)
     for name, result in zip(new_servers, results):
+        if result is recorded_failure:
+            continue
         if isinstance(result, BaseException):
-            command = new_servers.get(name, {}).get("command")
-            message = _note_connect_failure(name, result, new_servers.get(name))
-            logger.warning("Failed to connect to MCP server '%s'%s: %s%s",
-                           name, f" (command={command})" if command else "", message,
-                           _stderr_tail_note(name))
+            _record_and_log_failure(name, result, new_servers.get(name))
         else:
             _note_connect_success(name)
 
