@@ -100,6 +100,7 @@ import { ThemeSwitcher } from "@/components/ThemeSwitcher";
 import { useI18n } from "@/i18n";
 import type { Translations } from "@/i18n/types";
 import { PluginPage, PluginSlot, usePlugins } from "@/plugins";
+import { ThemeBackdrop } from "@/components/ThemeBackdrop";
 import type { PluginManifest } from "@/plugins";
 import { useTheme } from "@/themes";
 import { isDashboardEmbeddedChatEnabled } from "@/lib/dashboard-flags";
@@ -517,12 +518,7 @@ export default function App() {
     >
       <SelectionSwitcher />
 
-      <div
-        aria-hidden
-        className="pointer-events-none fixed inset-0 z-0"
-      >
-        <PluginSlot name="backdrop" />
-      </div>
+      <ThemeBackdrop />
 
       <header
         className={cn(
