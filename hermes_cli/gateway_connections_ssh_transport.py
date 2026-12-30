@@ -510,12 +510,28 @@ def pick_local_port() -> int:
 WINDOWS_MUX_REQUIRED = "Gateway SSH connections need OpenSSH ControlMaster, which Windows does not support."
 
 
+def _desktop_ssh_path() -> str:
+    if sys.platform != "win32":
+        return ""
+    try:
+        from hermes_cli.config import load_config
+
+        desktop = load_config().get("desktop")
+    except Exception:
+        logger.exception("Could not read desktop.ssh_path; falling back to Windows ssh discovery")
+        return ""
+    if not isinstance(desktop, dict):
+        return ""
+    value = desktop.get("ssh_path")
+    return value.strip() if isinstance(value, str) else ""
+
+
 def resolve_ssh_binary(*, require_mux: bool = False) -> str:
     if require_mux and sys.platform == "win32":
         raise SshReachError("unsupported-platform", WINDOWS_MUX_REQUIRED)
-    from hermes_platform.resolver import locate_command
+    from hermes_platform.resolver import resolve_ssh_executable
 
-    found = locate_command("ssh").command
+    found = resolve_ssh_executable(override=_desktop_ssh_path())
     if not found:
         raise SshReachError("unknown", "The OpenSSH client (`ssh`) is not installed on the gateway host.")
-    return found[0]
+    return found
