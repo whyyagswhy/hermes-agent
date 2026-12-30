@@ -249,7 +249,7 @@ export function useComposerVoice({
 
   // The chat's reply readers: auto-speak's newest reply, a voice turn's unspoken speech, and
   // a live voice's answer (the turn's text after its last tool call).
-  const { consumePendingResponse, pendingLiveAnswer, pendingResponse, pendingTurnResponse } = voiceReplyReaders(
+  const { consumePendingResponse, pendingAmbientResponse, pendingLiveAnswer, pendingResponse, pendingTurnResponse } = voiceReplyReaders(
     () => $messages.get(),
     sessionId,
     () => busyRef.current
@@ -476,6 +476,7 @@ export function useComposerVoice({
     ),
     onTranscribeAudio,
     pendingResponse: pendingTurnResponse,
+    ambientReply: pendingAmbientResponse,
     // Before the conversation opens the mic, wait for any in-flight wake.pause
     // to finish releasing the capture device (see wakePauseBarrierRef).
     beforeMicOpen: () => wakePauseBarrierRef.current ?? undefined,
@@ -646,6 +647,7 @@ export function useComposerVoice({
     admissionStatus,
     cancelAdmission,
     pendingResponse: pendingLiveAnswer,
+    ambientReply: pendingAmbientResponse,
     seedHistory: seedLiveHistory,
     // Admission tracking only where the owner admits prompts (a legacy gateway's ack names none).
     turnStarts: serverOwnsComposerQueue(sessionId ?? sessionKey) ? turnStarts : undefined

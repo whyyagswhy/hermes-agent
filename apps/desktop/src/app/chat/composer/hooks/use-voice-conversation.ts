@@ -40,6 +40,7 @@ import {
   transcribeListenTake
 } from './voice-conversation-listener'
 import { owedNothing, submitSaid, userBeingHeard, waitsForUnheardAnswer } from './voice-conversation-owed'
+import { useAmbientReply } from './use-voice-conversation/use-ambient-reply'
 import {
   boundVoiceResponse,
   feedVoiceConversationSpeech,
@@ -75,6 +76,9 @@ interface VoiceConversationOptions {
   voicePrompts?: VoicePrompts
   onTranscribeAudio?: (audio: Blob, owner?: ResolvedOwner) => Promise<string>
   pendingResponse: () => PendingVoiceResponse | null
+  /** The newest unspoken reply to a turn nobody in the UI asked for (a background completion's
+   *  wake, a goal continuation), or null. Spoken while a call is open; a typed turn's reply is not. */
+  ambientReply?: () => PendingVoiceResponse | null
   consumePendingResponse: () => void
   /** Surface a transcript that cannot be delivered as a turn (live busy never
    *  settled): park it in the composer input and focus it, so a spoken
@@ -247,8 +251,7 @@ export function useVoiceConversation({
   beginSpokenLine,
   voicePrompts,
   onTranscribeAudio,
-  pendingResponse: pendingReply,
-  consumePendingResponse,
+  pendingResponse: pendingReply, ambientReply, consumePendingResponse,
   parkText,
   focusInput,
   beforeMicOpen,
@@ -258,8 +261,7 @@ export function useVoiceConversation({
   const voiceCopy = t.notifications.voice
   const { handle, levelStore } = useMicRecorder(voiceCopy)
   // What is spoken of the reply, and the answer an aside's follow-up may say again (useSpokenReply).
-  const spokenSources = { activeToolLabel, asideRows, busy, pendingReply, voiceCopy }
-  const { held, holdForAside, pendingResponse } = useSpokenReply(spokenSources)
+  const { held, holdForAside, pendingResponse } = useSpokenReply({ activeToolLabel, asideRows, busy, pendingReply, voiceCopy })
   // One shared mic + live-STT plumbing for the hook's lifetime; each
   // conversation opens the mic on its first listen and releases it at End.
   const listenerRef = useRef<ConversationListener | null>(null)
@@ -1671,6 +1673,8 @@ export function useVoiceConversation({
     awaitingSpokenResponseRef.current = true
     setStatus('thinking')
   }, [busy, enabled, handle, muted, status])
+
+  useAmbientReply({ ambientReply, awaitingSpokenResponse: awaitingSpokenResponseRef, bargeCapturePending: bargeCapturePendingRef, busy, conversation: conversationRef, enabled, handle, held, muted, pendingResponse, setStatus, status, statusRef, takeRef })
 
   // Drive the loop: when a voice-submitted reply appears, open a live speech
   // session (which feeds itself from then on). Otherwise start listening when

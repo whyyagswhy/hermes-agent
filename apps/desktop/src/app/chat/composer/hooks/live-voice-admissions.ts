@@ -272,6 +272,33 @@ export function voiceReplyReaders(
     }
   }
 
+  /** The unspoken reply to a turn nobody in the UI asked for (a background completion's wake, a
+   *  goal continuation): its FIRST bubble carries `afterHiddenPrompt`, so only the bubbles from
+   *  that anchor on are the hidden turn's own — an earlier unspoken typed reply stays out. A typed
+   *  prompt between the anchor and the newest reply makes this null. */
+  const pendingAmbientResponse = () => {
+    const all = messages()
+    const spoken = resolveSpokenReply(sessionId, all)
+    const floorIndex = spoken ? all.findLastIndex(m => m.id === spoken.id) : -1
+    let anchor = -1
+
+    for (let i = all.length - 1; i > floorIndex; i--) {
+      const message = all[i]
+
+      if (message.role === 'assistant' && !message.hidden && message.afterHiddenPrompt === true) {
+        anchor = i
+
+        break
+      }
+
+      if (message.role === 'user' && message.voiceAside !== true) {
+        return null
+      }
+    }
+
+    return anchor < 0 ? null : collectUnspokenTurnSpeech(all.slice(anchor), null, continuesTurn, { turnRunning: turnRunning() })
+  }
+
   /**
    * Voice-conversation selector: every unspoken assistant bubble of the turn, in order — narration
    * interims AND the final answer, not just whichever bubble happens to be last. See
@@ -304,5 +331,5 @@ export function voiceReplyReaders(
     }
   }
 
-  return { consumePendingResponse, pendingLiveAnswer, pendingResponse, pendingTurnResponse }
+  return { consumePendingResponse, pendingAmbientResponse, pendingLiveAnswer, pendingResponse, pendingTurnResponse }
 }

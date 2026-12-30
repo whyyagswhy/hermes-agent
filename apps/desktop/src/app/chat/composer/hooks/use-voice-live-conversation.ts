@@ -51,6 +51,7 @@ import {
 } from './live-voice-prompt'
 import { micError } from './use-mic-recorder'
 import type { ConversationStatus } from './use-voice-conversation'
+import { idleCallPhase } from './use-voice-live-conversation/idle-call'
 
 /** How long an accepted delegation may sit before the gateway shows the turn running. */
 const SUBMIT_SETTLE_GRACE_MS = 15_000
@@ -110,6 +111,10 @@ interface VoiceLiveConversationOptions {
   beginSpokenLine?: () => null | VoiceSpokenLineSink
   /** The unspoken reply; `turn`: only that admission's turn. */
   pendingResponse: (turn?: TurnWindow) => PendingVoiceResponse | null
+  /** The newest unspoken reply to a turn nobody in the UI asked for (a background completion's
+   *  wake, a goal continuation), or null. Read aloud once while the call is open; a typed turn's
+   *  reply is not. */
+  ambientReply?: () => PendingVoiceResponse | null
   consumePendingResponse: (turn?: TurnWindow) => void
   /** The session's turn starts since the call began, by owner admission (live-voice-admissions.ts).
    *  With it a request made while a turn runs (busy_input_mode steer/queue) waits for its own
@@ -211,7 +216,7 @@ export function useVoiceLiveConversation({
   onStopWord,
   onSubmit,
   beginSpokenLine,
-  pendingResponse,
+  pendingResponse, ambientReply,
   consumePendingResponse,
   seedHistory,
   turnStarts,
@@ -390,9 +395,9 @@ export function useVoiceLiveConversation({
     pendingResponse,
     consumePendingResponse,
     seedHistory,
-    turnStarts,
-    admissionStatus,
-    cancelAdmission
+    turnStarts, admissionStatus,
+    cancelAdmission,
+    ambientSeen: { id: null as null | string }
   })
 
   latest.current = {
@@ -414,9 +419,8 @@ export function useVoiceLiveConversation({
     pendingResponse,
     consumePendingResponse,
     seedHistory,
-    turnStarts,
-    admissionStatus,
-    cancelAdmission
+    turnStarts, admissionStatus,
+    cancelAdmission, ambientSeen: { id: null as null | string }
   }
 
   // eslint-disable-next-line hermes-desktop/no-atom-mirrored-ref -- legitimate non-atom ref write (see eslint rule comment)
@@ -697,6 +701,7 @@ export function useVoiceLiveConversation({
     taskInCallRef.current = false
     // A new call: no reply state of an earlier one is retried or counted as heard.
     handOffs.clear()
+    latest.current.ambientSeen.id = ambientReply?.()?.id ?? null
 
     /** Redirect the running turn. The redirect restarts it (a longer quiet spell before it counts as
      *  over). Its correction row goes into the chat as it is sent (flagged spoken), and only what
@@ -1385,17 +1390,7 @@ export function useVoiceLiveConversation({
     }
 
     if (!delegationId) {
-      // No delegation holds the call: waiting requests take it over as their own turns start.
-      const waiting = () => {
-        if (sessionRef.current === session && !delegationRef.current && queuedRef.current.length > 0) {
-          dropUnstarted()
-          promoteStarted()
-        }
-      }
-
-      const timer = window.setInterval(waiting, 200)
-
-      return () => window.clearInterval(timer)
+      return idleCallPhase({ ambientReply: ambientReply ?? (() => null), ambientSeen: latest.current.ambientSeen, busy: () => busyRef.current, consumePendingResponse: () => latest.current.consumePendingResponse(), current: () => sessionRef.current === session && !delegationRef.current, floorFree: now => floorRef.current.free(now), promote: () => { dropUnstarted(); promoteStarted() }, queued: () => queuedRef.current.length > 0, speak: text => session.speak(null, text) })
     }
 
     const trackBusy = () => {
@@ -1633,10 +1628,9 @@ export function useVoiceLiveConversation({
 
     const timer = window.setInterval(tick, 200)
     tick()
-
     return () => window.clearInterval(timer)
   }, [
-    activeDelegation,
+    activeDelegation, ambientReply,
     busy,
     corrections,
     dropUnstarted,
