@@ -814,6 +814,14 @@ function isLocalPrimaryScopedRoute(method: string, pathname: string): boolean {
   return LOCAL_PRIMARY_SCOPED_ROUTES.has(key) || LOCAL_PRIMARY_SCOPED_PATTERNS.some(pattern => pattern.test(key))
 }
 
+function pathnameOf(path: string): string {
+  try {
+    return new URL(path, 'http://hermes.local').pathname
+  } catch {
+    return ''
+  }
+}
+
 function localPrimaryRequestScope(opts: ProfileRouteOptions): boolean | null {
   const rawPath = String(opts.requestPath || '')
 
@@ -1200,7 +1208,9 @@ function pathNamingChatProfile(path, profile, body?: unknown) {
  * shared remotes need an explicit profile query, including the primary profile
  * when Desktop attaches to a process launched under a different home;
  * isolated SSH backends already own one profile but may translate a Desktop
- * alias in an existing self-profile filter.
+ * alias in an existing self-profile filter. A route whose handler refuses an
+ * unnamed profile on a multiplexed gateway gets the profile named too,
+ * because an attached SSH host gateway can serve several profiles.
  */
 function pathForRegistryBackendRequest(
   path,
@@ -1215,7 +1225,15 @@ function pathForRegistryBackendRequest(
 
   const translated = translateSelfProfileQuery(path, profile, backend.remoteProfile)
 
-  return isUrlOverrideBackend(backend) ? pathNamingChatProfile(translated, backend.remoteProfile || profile, body) : translated
+  if (isUrlOverrideBackend(backend)) {
+    return pathNamingChatProfile(translated, backend.remoteProfile || profile, body)
+  }
+
+  if (backend.remoteKind === 'ssh' && isLocalPrimaryScopedRoute(String(method || 'GET').toUpperCase(), pathnameOf(translated))) {
+    return pathWithProfileScope(translated, backend.remoteProfile || profile, method)
+  }
+
+  return translated
 }
 
 /**

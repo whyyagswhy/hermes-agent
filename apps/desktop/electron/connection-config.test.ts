@@ -702,6 +702,40 @@ test('pathForRegistryBackendRequest uses the resolved registry backend scope', (
   )
 })
 
+test('a profile-required route names the profile on an SSH backend too (#179866)', () => {
+  const ssh = { mode: 'remote', remoteKind: 'ssh' }
+
+  for (const profile of ['default', 'second']) {
+    assert.equal(
+      pathForRegistryBackendRequest('/api/memory/pending', profile, ssh, 'GET'),
+      `/api/memory/pending?profile=${profile}`
+    )
+    assert.equal(
+      pathForRegistryBackendRequest('/api/memory/pending/2d143d90/approve', profile, ssh, 'POST'),
+      `/api/memory/pending/2d143d90/approve?profile=${profile}`
+    )
+    assert.equal(
+      pathForRegistryBackendRequest('/api/memory/pending/all/discard', profile, ssh, 'POST'),
+      `/api/memory/pending/all/discard?profile=${profile}`
+    )
+  }
+
+  assert.equal(
+    pathForRegistryBackendRequest(
+      '/api/memory/pending/2d143d90/approve',
+      'mara',
+      { ...ssh, remoteProfile: 'main' },
+      'POST'
+    ),
+    '/api/memory/pending/2d143d90/approve?profile=main'
+  )
+  assert.equal(
+    pathForRegistryBackendRequest('/api/memory/pending?limit=20', 'second', ssh, 'GET'),
+    '/api/memory/pending?limit=20&profile=second'
+  )
+  assert.equal(pathForRegistryBackendRequest('/api/tts', 'second', ssh, 'POST'), '/api/tts')
+})
+
 test('a file request naming a chat names its profile on that profile\'s URL override only (#174620)', () => {
   const chatFile = '/api/fs/read-data-url?path=%2Fworkspace%2Fa.png&session_id=s1'
   const override = { mode: 'remote', remoteKind: 'url', source: 'profile' }
