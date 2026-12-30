@@ -163,6 +163,16 @@ def _extract_reasoning_stats(messages: list[dict[str, Any]]) -> dict[str, int]:
     }
 
 
+def _reasoning_disabled(config: dict[str, Any]) -> bool:
+    """True when the run asked for no reasoning (--reasoning_disabled or --reasoning_effort=none)."""
+    cfg = config.get("reasoning_config")
+    if not isinstance(cfg, dict):
+        return False
+    if cfg.get("enabled") is False:
+        return True
+    return str(cfg.get("effort") or "").strip().lower() == "none"
+
+
 def _failure_result(prompt_index: int, batch_num: int, error: str) -> dict[str, Any]:
     """Result dict for a prompt that produced no trajectory."""
     return {
@@ -333,13 +343,14 @@ def _process_batch_worker(args: tuple) -> dict[str, Any]:
     batch_reasoning_stats = dict.fromkeys(_REASONING_KEYS, 0)
     completed_in_batch = []
     discarded_no_reasoning = 0
+    keep_samples_without_reasoning = _reasoning_disabled(config)
 
     for prompt_index, prompt_data in prompts_to_process:
         result = _process_single_prompt(prompt_index, prompt_data, batch_num, config)
 
         if result["success"] and result["trajectory"]:
             reasoning = result.get("reasoning_stats", {})
-            if not reasoning.get("has_any_reasoning", True):
+            if not keep_samples_without_reasoning and not reasoning.get("has_any_reasoning", True):
                 print(f"   🚫 Prompt {prompt_index} discarded (no reasoning in any turn)")
                 discarded_no_reasoning += 1
                 completed_in_batch.append(prompt_index)
