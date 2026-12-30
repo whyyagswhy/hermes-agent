@@ -820,6 +820,30 @@ async def test_a_second_window_on_the_same_connection_leaves_a_live_chat_on_its_
 
 @pytest.mark.platforms("posix")  # real bash children, os.killpg
 @pytest.mark.asyncio
+async def test_a_reconnected_socket_takes_back_the_chats_dead_device_route(device_chat, tmp_path):
+    """Sleep/resume kills the chat socket; the reconnected Desktop declares the same device again and
+    the chat's sticky device follows it (grants kept), instead of staying on the closed transport."""
+    from gateway import user_device_bridge
+    from tui_gateway.connection_capabilities import apply_client_capabilities
+    loop = asyncio.get_running_loop()
+    chat = await device_chat(_DesktopDevice(loop))
+    try:
+        tower = {**_descriptor(tmp_path, chat.work), "connection_id": "tower"}
+        apply_client_capabilities(chat.client, {"device": tower})
+        route = user_device_bridge.session_route(chat.authority, chat.session_id)
+        assert route is not None
+        route.grants.keep_session("chat-grant", 3600)
+        chat.client.close()
+        reconnected = _DesktopDevice(loop)
+        apply_client_capabilities(reconnected, {"device": tower})
+        assert not route.withdrawn and route.transport is reconnected
+        assert route.connected() and route.grants.session_grant() == "chat-grant"
+    finally:
+        await _close(chat)
+
+
+@pytest.mark.platforms("posix")  # real bash children, os.killpg
+@pytest.mark.asyncio
 async def test_a_session_created_while_off_never_gets_the_device(device_chat, tmp_path):
     from gateway import user_device_bridge
     from tui_gateway.connection_capabilities import apply_client_capabilities
