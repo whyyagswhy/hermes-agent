@@ -29,6 +29,7 @@ import {
   dismissSendDiagnostics,
   type SendDiagnosticsResult
 } from '@/store/send-diagnostics'
+import { $gatewayState } from '@/store/session'
 
 const SUPPORT_LINKS = [
   { key: 'github', url: 'https://github.com/NousResearch/hermes-agent/issues' },
@@ -40,6 +41,7 @@ export function SendDiagnosticsHost() {
   const { t } = useI18n()
   const copy = t.sendDiagnostics
   const state = useStore($sendDiagnostics)
+  const connected = useStore($gatewayState) === 'open'
 
   if (!state || state.inline) {
     return null
@@ -62,12 +64,17 @@ export function SendDiagnosticsHost() {
                 {copy.title}
               </DialogTitle>
               <DialogDescription className="whitespace-pre-line text-left">{copy.privacyNotice}</DialogDescription>
+              {state.phase === 'consent' && !connected ? (
+                <p className="text-xs leading-5 text-(--ui-text-secondary)" role="status">
+                  {copy.needsConnection}
+                </p>
+              ) : null}
             </DialogHeader>
             <DialogFooter>
               <Button onClick={dismissSendDiagnostics} variant="ghost">
                 {copy.cancel}
               </Button>
-              <Button disabled={busy} onClick={() => void confirmSendDiagnostics()}>
+              <Button disabled={busy || !connected} onClick={() => void confirmSendDiagnostics()}>
                 {busy ? (
                   <span className="flex items-center gap-1.5">
                     <Loader2Icon className="size-3.5 animate-spin" />

@@ -6,6 +6,7 @@ import { I18nProvider } from '@/i18n/context'
 import { en } from '@/i18n/en'
 import { $gateway } from '@/store/gateway'
 import { $sendDiagnostics } from '@/store/send-diagnostics'
+import { $gatewayState } from '@/store/session'
 import {
   $backendUpdateApply,
   $updateApply,
@@ -17,6 +18,7 @@ import {
 import { UpdatesOverlay } from './updates-overlay'
 
 const originalGateway = $gateway.get()
+const originalGatewayState = $gatewayState.get()
 
 afterEach((): void => {
   cleanup()
@@ -24,12 +26,14 @@ afterEach((): void => {
   resetUpdateApplyState()
   $sendDiagnostics.set(null)
   $gateway.set(originalGateway)
+  $gatewayState.set(originalGatewayState)
   vi.restoreAllMocks()
 })
 
 it('a failed backend update shares its output from the backend and shows the link in the error box', async () => {
   const request = vi.fn().mockResolvedValue({ ok: true, upload_id: 'u1', view_url: 'https://nas.example/view/u1' })
   $gateway.set({ request } as never)
+  $gatewayState.set('open')
   $updateOverlayTarget.set('backend')
   $updateOverlayOpen.set(true)
   $backendUpdateApply.set({
@@ -76,6 +80,7 @@ it('a failed backend update shares its output from the backend and shows the lin
 
 it('a report never outlives its failure: switching the update target drops it', async () => {
   $gateway.set({ request: vi.fn() } as never)
+  $gatewayState.set('open')
   $updateOverlayTarget.set('backend')
   $updateOverlayOpen.set(true)
 
@@ -108,4 +113,46 @@ it('a report never outlives its failure: switching the update target drops it', 
   expect($sendDiagnostics.get()).toBeNull()
   expect(screen.queryByRole('button', { name: en.sendDiagnostics.upload })).toBeNull()
   expect(screen.getByRole('button', { name: en.errors.sendDiagnostics })).toBeTruthy()
+})
+
+it('a disconnected gateway keeps the report and uploads only after it reconnects', async () => {
+  const request = vi.fn().mockResolvedValue({ ok: true, upload_id: 'u1', view_url: 'https://nas.example/view/u1' })
+  $gateway.set({ request } as never)
+  $gatewayState.set('closed')
+  $updateOverlayTarget.set('backend')
+  $updateOverlayOpen.set(true)
+  $backendUpdateApply.set({
+    applying: false,
+    command: null,
+    error: 'apply-failed',
+    log: [{ at: 1, message: 'error: venv rebuild failed (exit 3)', stage: 'pull' }],
+    message: 'Backend update failed.',
+    percent: null,
+    stage: 'error'
+  })
+
+  await act(async () => {
+    render(
+      <I18nProvider configClient={null} initialLocale="en">
+        <UpdatesOverlay />
+      </I18nProvider>
+    )
+  })
+
+  fireEvent.click(screen.getByRole('button', { name: en.errors.sendDiagnostics }))
+
+  expect(screen.getByText(en.sendDiagnostics.needsConnection)).toBeTruthy()
+  expect((screen.getByRole('button', { name: en.sendDiagnostics.upload }) as HTMLButtonElement).disabled).toBe(true)
+  expect(request).not.toHaveBeenCalled()
+
+  await act(async () => $gatewayState.set('open'))
+  const upload = screen.getByRole('button', { name: en.sendDiagnostics.upload }) as HTMLButtonElement
+
+  expect(upload.disabled).toBe(false)
+  await act(async () => {
+    fireEvent.click(upload)
+  })
+
+  expect(request).toHaveBeenCalledTimes(1)
+  expect(screen.getByText('https://nas.example/view/u1')).toBeTruthy()
 })

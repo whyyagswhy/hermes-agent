@@ -17,6 +17,7 @@ import {
   dismissSendDiagnostics,
   requestSendDiagnostics
 } from '@/store/send-diagnostics'
+import { $gatewayState } from '@/store/session'
 
 export const UPDATE_OUTPUT_LABEL = 'update-output.log'
 
@@ -24,6 +25,7 @@ export function UpdateErrorReport({ log, message }: { log: readonly string[]; me
   const { t } = useI18n()
   const copy = t.sendDiagnostics
   const state = useStore($sendDiagnostics)
+  const connected = useStore($gatewayState) === 'open'
   const report = state?.inline ? state : null
   const logText = log.join('\n')
   const logRef = useRef<HTMLPreElement>(null)
@@ -91,11 +93,20 @@ export function UpdateErrorReport({ log, message }: { log: readonly string[]; me
       ) : report.phase === 'consent' || report.phase === 'uploading' ? (
         <div className="grid gap-2 rounded-md border border-border/70 px-3 py-2" ref={reportRef}>
           <p className="text-[0.6875rem] leading-4 text-muted-foreground">{copy.privacyNotice}</p>
+          {report.phase === 'consent' && !connected ? (
+            <p className="text-[0.6875rem] leading-4 text-muted-foreground" role="status">
+              {copy.needsConnection}
+            </p>
+          ) : null}
           <div className="flex justify-end gap-2">
             <Button onClick={dismissSendDiagnostics} size="sm" variant="ghost">
               {copy.cancel}
             </Button>
-            <Button disabled={report.phase === 'uploading'} onClick={() => void confirmSendDiagnostics()} size="sm">
+            <Button
+              disabled={report.phase === 'uploading' || !connected}
+              onClick={() => void confirmSendDiagnostics()}
+              size="sm"
+            >
               {report.phase === 'uploading' ? (
                 <span className="flex items-center gap-1.5">
                   <Loader2Icon className="size-3.5 animate-spin" />
