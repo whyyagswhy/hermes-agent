@@ -40,3 +40,19 @@ def test_unpinned_profile_default_keeps_the_prefix_route(provider):
 def test_profile_moa_default_keeps_moa_under_a_provider_pin():
     request = routes._profile_model_request({"model": {"default": "moa:default", "provider": "openrouter"}})
     assert (request["target_model"], request["requested"]) == ("default", "moa")
+
+
+def test_profile_route_keeps_prefix_for_a_legacy_custom_pin():
+    request = routes._profile_model_request({
+        "model": {"default": "hf:zai-org/GLM-5.3-Flash", "provider": "custom"},
+        "custom_providers": [{"name": "custom", "base_url": "http://127.0.0.1:9/v1"}],
+    })
+    assert (request["target_model"], request["requested"]) == ("hf:zai-org/GLM-5.3-Flash", None)
+
+
+def test_profile_route_keeps_prefix_for_a_builtin_alias_entry_pin():
+    request = routes._profile_model_request({
+        "model": {"default": "zai:glm-4.6", "provider": "glm"},
+        "providers": {"glm": {"base_url": "http://127.0.0.1:9/v1"}},
+    })
+    assert (request["target_model"], request["requested"]) == ("zai:glm-4.6", None)

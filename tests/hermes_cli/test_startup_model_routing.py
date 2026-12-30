@@ -321,3 +321,28 @@ def test_bare_custom_pin_with_a_providers_custom_endpoint_holds(monkeypatch):
         "hf:zai-org/GLM-5.3-Flash", pinned_provider="custom",
         user_providers={"custom": {"base_url": "http://127.0.0.1:9/v1"}})
     assert (route.model, route.provider) == ("hf:zai-org/GLM-5.3-Flash", "")
+
+
+def test_bare_custom_pin_with_a_legacy_custom_providers_endpoint_holds(monkeypatch):
+    monkeypatch.setattr(model_switch, "DIRECT_ALIASES", {})
+    monkeypatch.delenv("CUSTOM_BASE_URL", raising=False)
+    route = model_switch.resolve_startup_model_route(
+        "hf:zai-org/GLM-5.3-Flash", pinned_provider="custom",
+        custom_providers=[{"name": "custom", "base_url": "http://127.0.0.1:9/v1"}])
+    assert (route.model, route.provider) == ("hf:zai-org/GLM-5.3-Flash", "")
+
+
+def test_builtin_alias_entry_pin_keeps_a_matching_builtin_prefix(monkeypatch):
+    monkeypatch.setattr(model_switch, "DIRECT_ALIASES", {})
+    route = model_switch.resolve_startup_model_route(
+        "zai:glm-4.6", pinned_provider="glm",
+        user_providers={"glm": {"base_url": "http://127.0.0.1:9/v1"}})
+    assert (route.model, route.provider) == ("zai:glm-4.6", "")
+
+
+def test_named_local_server_entry_pin_still_consumes_its_prefix(monkeypatch):
+    monkeypatch.setattr(model_switch, "DIRECT_ALIASES", {})
+    route = model_switch.resolve_startup_model_route(
+        "ollama:qwen3", pinned_provider="ollama",
+        user_providers={"ollama": {"base_url": "http://127.0.0.1:9/v1"}})
+    assert (route.model, route.provider) == ("qwen3", "custom")
