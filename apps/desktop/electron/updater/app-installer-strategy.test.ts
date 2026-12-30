@@ -324,6 +324,36 @@ describe('AppInstallerStrategy.apply', () => {
   })
 })
 
+it('stages from the registered source when the availability check errored', async () => {
+  const { deps, calls } = makeDeps({
+    feedBaseUrl: '',
+    checkPackage: async () =>
+      parseCheckOutput(
+        1,
+        '{"available":null,"error":"check failed: network down","source_uri":"https://registered.example/channel.appinstaller"}'
+      )
+  })
+
+  const result = await new AppInstallerStrategy(deps).apply()
+  expect(result.ok).toBe(true)
+  expect(result.manual).toBeFalsy()
+  expect(calls).toContain('prepare')
+})
+
+it.each([
+  [2, '{"available":null,"error":"availability unknown: ERROR","source_uri":"https://registered.example/updates.appinstaller"}'],
+  [1, '{"available":null,"error":"check failed: network down","source_uri":"https://registered.example/updates.appinstaller"}']
+] as const)(
+  'checker error keeps the registered source URI: %s',
+  async (code: number, stdout: string): Promise<void> => {
+    expect(parseCheckOutput(code, stdout)).toEqual({
+      available: null,
+      error: JSON.parse(stdout).error,
+      sourceUri: 'https://registered.example/updates.appinstaller'
+    })
+  }
+)
+
 it.each([
   [0, '{"available":true,"availability":"Available"}', true, undefined],
   [0, '{"available":false}', false, undefined],

@@ -82,17 +82,20 @@ export function parseCheckOutput(code: number, stdout: string): AppInstallerChec
     return { available: null, error: code !== 0 ? `checker exited ${code}` : 'checker returned invalid JSON' }
   }
 
+  const sourceUri = typeof parsed?.source_uri === 'string' ? parsed.source_uri : undefined
+
   if (typeof parsed?.available === 'boolean') {
     return {
       available: parsed.available,
       availability: parsed.availability,
       error: parsed.error,
-      sourceUri: parsed.source_uri
+      sourceUri
     }
   }
 
   return {
     available: null,
-    error: parsed?.error || (code !== 0 ? `checker exited ${code}` : 'checker returned no availability')
+    error: parsed?.error || (code !== 0 ? `checker exited ${code}` : 'checker returned no availability'),
+    ...(sourceUri ? { sourceUri } : {})
   }
 }

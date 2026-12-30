@@ -83,6 +83,8 @@ def test_projection_outcomes(monkeypatch, capsys, state, code, available):
         if state == "no-source":
             assert payload["reason"] == "no-app-installer-source"
             assert ".appinstaller" in payload["error"]
+        if state in ("UNKNOWN", "ERROR", "check-error"):
+            assert payload["source_uri"] == "https://registered.example/updates.appinstaller"
 
 
 def test_script_import_failure_json_and_exit(tmp_path):

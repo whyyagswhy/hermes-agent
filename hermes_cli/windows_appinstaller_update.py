@@ -60,6 +60,7 @@ def main() -> int:
         print(json.dumps({"available": None, "error": f"package identity failed: {exc}"}))
         return 1
 
+    source_uri = None
     try:
         source = package.get_app_installer_info()
         if source is None:
@@ -73,7 +74,10 @@ def main() -> int:
         result = package.check_update_availability_async().get()
         availability = PackageUpdateAvailability(result.availability)
     except Exception as exc:
-        print(json.dumps({"available": None, "error": f"check failed: {exc}"}))
+        payload = {"available": None, "error": f"check failed: {exc}"}
+        if source_uri:
+            payload["source_uri"] = source_uri
+        print(json.dumps(payload))
         return 1
 
     # Only AVAILABLE / REQUIRED mean "a newer package exists". NO_UPDATES is
@@ -88,7 +92,7 @@ def main() -> int:
         print(json.dumps({"available": True, "availability": availability.name, "source_uri": source_uri}))
         return 2
 
-    print(json.dumps({"available": None, "error": f"availability unknown: {availability.name}"}))
+    print(json.dumps({"available": None, "error": f"availability unknown: {availability.name}", "source_uri": source_uri}))
     return 1
 
 
