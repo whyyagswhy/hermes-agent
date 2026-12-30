@@ -45,6 +45,7 @@ from hermes_cli.gateway_connections_ssh_transport import (
     default_control_dir,
     forward_spec,
     redact_secrets,
+    resolve_ssh_binary,
     short_control_dir,
     validate_key_path,
     validate_ssh_target,
@@ -517,3 +518,30 @@ def test_reuse_proof_requires_our_nonce_protocol_and_intact_runtime(proof, verdi
 ])
 def test_only_slug_profiles_cross_into_the_spawn_argv(value, expected):
     assert backend_profile_arg(value) == expected
+
+
+def test_windows_ssh_resolves_native_client_before_path(tmp_path, monkeypatch):
+    """A Git-for-Windows ssh earlier on PATH mangles quoted remote commands (#178999)."""
+    from types import SimpleNamespace
+    from hermes_cli import gateway_connections_ssh_transport as transport
+
+    native = tmp_path / "System32" / "OpenSSH" / "ssh.exe"
+    native.parent.mkdir(parents=True)
+    native.write_text("", encoding="utf-8")
+    monkeypatch.setenv("SystemRoot", str(tmp_path))
+    monkeypatch.setattr(transport.sys, "platform", "win32")
+    monkeypatch.setattr("hermes_platform.resolver.locate_command",
+                        lambda *a, **k: SimpleNamespace(command=[str(tmp_path / "msys" / "ssh.exe")]))
+    assert resolve_ssh_binary() == str(native)
+
+
+def test_windows_ssh_falls_back_to_path_without_native_client(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from hermes_cli import gateway_connections_ssh_transport as transport
+
+    msys = str(tmp_path / "msys" / "ssh.exe")
+    monkeypatch.setenv("SystemRoot", str(tmp_path))
+    monkeypatch.setattr(transport.sys, "platform", "win32")
+    monkeypatch.setattr("hermes_platform.resolver.locate_command",
+                        lambda *a, **k: SimpleNamespace(command=[msys]))
+    assert resolve_ssh_binary() == msys

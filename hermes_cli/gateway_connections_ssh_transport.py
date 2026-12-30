@@ -513,6 +513,13 @@ WINDOWS_MUX_REQUIRED = "Gateway SSH connections need OpenSSH ControlMaster, whic
 def resolve_ssh_binary(*, require_mux: bool = False) -> str:
     if require_mux and sys.platform == "win32":
         raise SshReachError("unsupported-platform", WINDOWS_MUX_REQUIRED)
+    if sys.platform == "win32":
+        # A Git-for-Windows/MSYS ssh earlier on PATH re-parses the Windows command line and
+        # mangles the quoted remote commands the probe sends (#178999): prefer the native client.
+        system_root = os.environ.get("SystemRoot") or os.environ.get("windir") or r"C:\Windows"
+        native = Path(system_root) / "System32" / "OpenSSH" / "ssh.exe"
+        if native.is_file():
+            return str(native)
     from hermes_platform.resolver import locate_command
 
     found = locate_command("ssh").command
