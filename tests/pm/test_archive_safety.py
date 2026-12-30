@@ -19,6 +19,7 @@ pinning pm's truthful win32 degradation.
 from __future__ import annotations
 
 import io
+import os
 import stat
 import sys
 import tarfile
@@ -327,6 +328,56 @@ class TestSymlinkChains:
         extract(tar_archive, tar_dest)
 
         assert (tar_dest / "current" / "libfoo.so").read_bytes() == b"elf"
+
+    def test_a_link_that_is_its_own_case_insensitive_target_is_skipped(
+        self, tmp_path, monkeypatch
+    ):
+        """python-build-standalone's terminfo carries ``N/NCR260VT300WPP -> ../n/ncr260vt300wpp``.
+        On a case-insensitive disk that link and its target are the same path, so the link
+        points at itself and the unpack dies with ELOOP. Skip the self-link and keep the
+        rest of the tree, including links that merely cross directories."""
+        from pm import store as pm_store
+
+        monkeypatch.setattr(pm_store, "_folds_case", lambda directory: True)
+        archive = tmp_path / "terminfo.tar.gz"
+        with tarfile.open(archive, "w:gz") as tf:
+            data = b"entry"
+            entry = tarfile.TarInfo("python/share/terminfo/n/ncr260vt300wpp")
+            entry.size = len(data)
+            tf.addfile(entry, io.BytesIO(data))
+            _tar_symlink(tf, "python/share/terminfo/N/NCR260VT300WPP", "../n/ncr260vt300wpp")
+            _tar_symlink(tf, "python/share/terminfo/n/other", "ncr260vt300wpp")
+
+        dest = tmp_path / "dest"
+        extract(archive, dest)
+
+        assert "N" not in {path.name for path in (dest / "python/share/terminfo").iterdir()}
+        assert (dest / "python/share/terminfo/n/ncr260vt300wpp").read_bytes() == b"entry"
+        assert (dest / "python/share/terminfo/n/other").is_symlink()
+
+    def test_a_case_different_link_survives_on_a_case_sensitive_disk(
+        self, tmp_path, monkeypatch
+    ):
+        """On a case-sensitive disk N/ and n/ are distinct directories, so the link
+        names a real file and must stay."""
+        from pm import store as pm_store
+
+        monkeypatch.setattr(pm_store, "_folds_case", lambda directory: False)
+        archive = tmp_path / "terminfo.tar.gz"
+        with tarfile.open(archive, "w:gz") as tf:
+            data = b"entry"
+            entry = tarfile.TarInfo("python/share/terminfo/n/ncr260vt300wpp")
+            entry.size = len(data)
+            tf.addfile(entry, io.BytesIO(data))
+            _tar_symlink(tf, "python/share/terminfo/N/NCR260VT300WPP", "../n/ncr260vt300wpp")
+
+        dest = tmp_path / "dest"
+        extract(archive, dest)
+
+        link = dest / "python/share/terminfo/N/NCR260VT300WPP"
+        assert link.is_symlink()
+        assert os.readlink(link) == "../n/ncr260vt300wpp"
+        assert link.read_bytes() == b"entry"
 
 
 class TestZipModeHandling:

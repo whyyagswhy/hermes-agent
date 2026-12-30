@@ -218,7 +218,25 @@ def hash_url(url: str) -> str:
     return retry_network(request)
 
 
-def _tar_filter(member, dest: str):
+def _folds_case(directory: str) -> bool:
+    """True when the filesystem holding ``directory`` treats case-different names as
+    one (macOS/Windows default disks, which a VM may share into a Linux guest)."""
+    probe = os.path.join(directory, f".pm-case-probe-{os.getpid()}")
+    flipped = probe.swapcase()
+    if probe == flipped:
+        return False
+    try:
+        with open(probe, "xb"):
+            pass
+        return os.path.exists(flipped)
+    except OSError:
+        return False
+    finally:
+        with suppress(OSError):
+            os.unlink(probe)
+
+
+def _tar_filter(member, dest: str, *, folds_case: bool = False):
     """The stdlib 'data' filter, with symlink targets resolved from the link's own
     directory. Bootstrap interpreters (Ubuntu 22.04 ships 3.10) resolve them from
     the archive root and reject python-build-standalone's terminfo links."""
@@ -234,6 +252,11 @@ def _tar_filter(member, dest: str):
         for path in (placed, target):
             if os.path.commonpath([path, dest]) != dest:
                 raise tarfile.LinkOutsideDestinationError(member, path)
+        if folds_case and target.casefold() == placed.casefold():
+            # On a case-insensitive disk this link and its target are the same path, so it
+            # points at itself (python-build-standalone's N/NCR... -> ../n/ncr... terminfo
+            # link) and unpacking fails with ELOOP. Skip the self-link, keep the rest.
+            return None
         return member.replace(deep=False, uid=None, gid=None, uname=None, gname=None, mode=None)
     return tarfile.data_filter(member, dest)
 
@@ -246,9 +269,10 @@ def extract_tar(archive: Path | IO[bytes], dest: Path) -> None:
 
     dest.mkdir(parents=True, exist_ok=True)
     real_dest = os.path.realpath(dest)
+    folds_case = _folds_case(real_dest)
     opened = tarfile.open(archive) if isinstance(archive, (str, os.PathLike)) else tarfile.open(fileobj=archive)
     with _links_dropped_on_failure(dest), opened as tf:
-        tf.extractall(dest, filter=lambda member, path: _tar_filter(member, real_dest))  # noqa: S202 -- callable filter: _tar_filter enforces containment (data_filter plus in-tree links)
+        tf.extractall(dest, filter=lambda member, path: _tar_filter(member, real_dest, folds_case=folds_case))  # noqa: S202 -- callable filter: _tar_filter enforces containment (data_filter plus in-tree links)
     if dropped := _drop_escaping_links(dest):
         link, real = dropped[0]
         raise tarfile.LinkOutsideDestinationError(tarfile.TarInfo(os.path.relpath(link, real_dest)), real)
