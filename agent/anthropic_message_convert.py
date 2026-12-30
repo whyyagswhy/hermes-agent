@@ -11,7 +11,7 @@ import re
 from typing import Any, Dict, List, Optional, Tuple
 
 from agent.image_eviction_policy import images_all_within_many_image_limit, outbound_image_retire_count
-from agent.anthropic_endpoints import _is_nous_portal_endpoint
+from agent.anthropic_endpoints import _is_nous_portal_endpoint, _is_openrouter_anthropic_endpoint
 from agent.anthropic_thinking_policy import anthropic_thinking_route, route_replays_prior_thinking
 from session_rules.replay_blocks import without_closed_summary_reasoning
 
@@ -647,6 +647,13 @@ def _manage_thinking_signatures(result: list[dict[str, Any]], base_url: str | No
             if _block_type(b) in _THINKING_TYPES:
                 b.pop("cache_control", None)
         m.pop("_thinking_signature_invalidated", None)  # internal flag, never on the wire
+    if _is_openrouter_anthropic_endpoint(base_url):
+        # OpenRouter's Messages schema requires a string ``signature`` on every thinking block;
+        # its own DeepSeek responses carry ``""`` (hermes-agent#179473).
+        for _, m in _assistant_block_lists(result):
+            for b in m["content"]:
+                if _block_type(b) == "thinking":
+                    b.setdefault("signature", "")
 
 
 def _image_source_data(block: Any) -> Optional[str]:

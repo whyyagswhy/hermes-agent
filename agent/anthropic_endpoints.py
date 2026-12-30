@@ -25,6 +25,11 @@ def _normalized_lower(base_url) -> str:
     return _normalize_base_url_text(base_url).rstrip("/").lower()
 
 
+def _is_openrouter_anthropic_endpoint(base_url: str | None) -> bool:
+    """OpenRouter's Anthropic Messages route (``openrouter.ai`` and subdomains)."""
+    return base_url_host_matches(base_url or "", "openrouter.ai")
+
+
 def _is_third_party_anthropic_endpoint(base_url: str | None) -> bool:
     """Any non-anthropic.com endpoint (own x-api-key keys; skip OAuth detection). No base_url =
     direct Anthropic API."""

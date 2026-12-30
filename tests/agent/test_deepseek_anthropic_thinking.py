@@ -75,6 +75,59 @@ def test_deepseek_model_name_does_not_override_native_signature_contract(url):
     assert messages[0]["content"][0] == block
 
 
+def test_openrouter_deepseek_must_echo_pad_carries_empty_signature():
+    from agent.anthropic_message_convert import convert_messages_to_anthropic
+
+    history = [
+        {"role": "user", "content": "inspect"},
+        {
+            "role": "assistant",
+            "content": "checking",
+            "reasoning_content": " ",
+            "tool_calls": [{
+                "id": "call_1", "type": "function",
+                "function": {"name": "inspect", "arguments": "{}"},
+            }],
+        },
+        {"role": "tool", "tool_call_id": "call_1", "content": "ok"},
+    ]
+    _, result = convert_messages_to_anthropic(
+        history,
+        base_url="https://us.openrouter.ai/api/v1",
+        model="deepseek/deepseek-v4.1-flash-1214",
+    )
+    assistant = next(m for m in result if m["role"] == "assistant")
+    thinking = [b for b in assistant["content"] if b.get("type") == "thinking"]
+    assert thinking == [{"type": "thinking", "thinking": " ", "signature": ""}]
+
+
+def test_openrouter_deepseek_replayed_thinking_keeps_empty_signature():
+    from agent.anthropic_message_convert import convert_messages_to_anthropic
+
+    history = [
+        {"role": "user", "content": "inspect"},
+        {
+            "role": "assistant",
+            "content": "checking",
+            "anthropic_content_blocks": [{"type": "thinking", "thinking": " ", "signature": ""}],
+            "tool_calls": [{
+                "id": "call_1", "type": "function",
+                "function": {"name": "inspect", "arguments": "{}"},
+            }],
+        },
+        {"role": "tool", "tool_call_id": "call_1", "content": "ok"},
+    ]
+    _, result = convert_messages_to_anthropic(
+        history,
+        base_url="https://us.openrouter.ai/api/v1",
+        model="deepseek/deepseek-v4.1-flash-1214",
+    )
+    assistant = next(m for m in result if m["role"] == "assistant")
+    assert [b for b in assistant["content"] if b.get("type") == "thinking"] == [
+        {"type": "thinking", "thinking": " ", "signature": ""}
+    ]
+
+
 @pytest.mark.parametrize(("model", "kept"), [
     ("vendor/deepseek-v4", [{"type": "thinking", "thinking": "unsigned"}]),  # thinking family: keep unsigned only
     (" DeepSeek-Pro ", [{"type": "thinking", "thinking": "unsigned"}]),
