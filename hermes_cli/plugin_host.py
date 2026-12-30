@@ -38,6 +38,7 @@ import sys
 import threading
 import time
 import weakref
+from collections import deque
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Dict, Optional
 
@@ -69,6 +70,10 @@ _CONTINUATIONS = ("next_call", "cli_echo", "cli_wait", "cli_choose", "cli_checkl
 # that kills the host while loading is not reloaded, so one bad plugin cannot crash-loop the rest.
 _RESTART_BUDGET = 3
 _RESTART_WINDOW_SECS = 600.0
+# A dying host's traceback is on its stderr; the exit warning carries its tail so the fault is visible
+# without turning on INFO logging for every plugin line.
+_STDERR_TAIL_LINES = 20
+_STDERR_TAIL_LINE_CHARS = 2000
 
 
 def _hosted_ambient_credentials(home: Path, own: Optional[bool] = None,
@@ -257,13 +262,15 @@ class PluginHost:
             self._context_stale = False
             proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                     env=env, cwd=str(self._home), bufsize=0)
-            threading.Thread(target=_pump_stderr, args=(proc, self._home.name), daemon=True,
-                             name=f"plugin-host-{proc.pid}-stderr").start()
+            tail: deque[str] = deque(maxlen=_STDERR_TAIL_LINES)
+            pump = threading.Thread(target=_pump_stderr, args=(proc, self._home.name, tail), daemon=True,
+                                    name=f"plugin-host-{proc.pid}-stderr")
+            pump.start()
             self._generation += 1
             assert proc.stdout is not None and proc.stdin is not None
             channel = Channel(proc.stdout, proc.stdin, self._handle,
                               name=f"plugin-host[{proc.pid}]",
-                              on_close=functools.partial(self._on_channel_close, self._generation),
+                              on_close=functools.partial(self._on_channel_close, self._generation, tail, pump),
                               context_for_origin=self._context_for_origin).start()
             self._proc, self._channel = proc, channel
             self._releases = []
@@ -277,6 +284,15 @@ class PluginHost:
         logger.info("Plugin host started for %s (pid %s)", self._home, proc.pid)
         return channel
 
+    def _stderr_tail_text(self, pump: threading.Thread, tail: deque[str]) -> str:
+        """The child's last stderr lines, for the exit warning: Python writes its traceback there."""
+        if pump.is_alive():
+            pump.join(timeout=0.5)
+        lines = list(tail)
+        if not lines:
+            return ""
+        return f"\n  child stderr (last {len(lines)} lines):\n  " + "\n  ".join(lines)
+
     def _exit_reason(self) -> str:
         proc = self._proc
         code = proc.poll() if proc is not None else None
@@ -288,15 +304,15 @@ class PluginHost:
         return (f"the plugin host for this profile exited (code {code}); Hermes restarts it and reloads "
                 f"its plugins automatically" if code is not None else "the plugin host is not running")
 
-    def _on_channel_close(self, generation: int, reason: str) -> None:
+    def _on_channel_close(self, generation: int, tail: deque[str], pump: threading.Thread, reason: str) -> None:
         if (wake := self._wake) is not None:
             wake.put(None)
         if self._stopping or generation != self._generation:
             return  # a deliberate shutdown, or a late close from a host already replaced
         culprit = self._loading
         keys = [k for k in self._contexts.copy() if k != culprit and k in self._manager._plugins]
-        logger.warning("Plugin host for %s exited (%s)%s", self._home, self._exit_reason(),
-                       f" while loading plugin '{culprit}'" if culprit else "")
+        logger.warning("Plugin host for %s exited (%s)%s%s", self._home, self._exit_reason(),
+                       f" while loading plugin '{culprit}'" if culprit else "", self._stderr_tail_text(pump, tail))
         now = time.monotonic()
         self._deaths = [t for t in self._deaths if now - t < _RESTART_WINDOW_SECS] + [now]
         if keys:
@@ -1164,12 +1180,16 @@ def _import_ref(ref: str) -> type:
     return getattr(importlib.import_module(module), attr)
 
 
-def _pump_stderr(proc: subprocess.Popen, label: str) -> None:
-    """Plugin output and host logs go to the Hermes log, tagged with the host's profile."""
+def _pump_stderr(proc: subprocess.Popen, label: str, tail: Optional[deque] = None) -> None:
+    """Plugin output and host logs go to the Hermes log, tagged with the host's profile.
+
+    The last lines are also kept in *tail* for the exit warning when the host dies."""
     stream = proc.stderr
     if stream is None:
         return
     for raw in iter(stream.readline, b""):
         line = raw.decode("utf-8", "replace").rstrip()
         if line:
+            if tail is not None:
+                tail.append(line[:_STDERR_TAIL_LINE_CHARS])
             logger.info("plugin host [%s]: %s", label, line)

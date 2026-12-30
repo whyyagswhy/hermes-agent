@@ -1,6 +1,7 @@
 """plugins.isolation: host — third-party plugins run in a per-profile host process, reached only via ctx."""
 
 import json
+import logging
 import os
 import sys
 import time
@@ -598,3 +599,31 @@ def register(ctx):
         manager._plugin_host().shutdown()
     assert not (state / "stale-cleanup").exists()
     assert (state / "live-cleanup").exists()
+
+
+@pytest.mark.platforms("posix")
+def test_plugin_host_exit_warning_carries_child_stderr(tmp_path, monkeypatch, caplog):
+    # A host that dies with a traceback on stderr must not lose that traceback: the exit
+    # warning used to carry only the exit code while _pump_stderr logged the child's output
+    # at INFO, which never reaches the warning/error logs (#179663).
+    body = '''
+import os, sys
+def register(ctx):
+    print("PLUGIN_HOST_BOOM_MARKER: traceback text", file=sys.stderr)
+    sys.stderr.flush()
+    os._exit(1)
+'''
+    _home_with_plugins(tmp_path, monkeypatch, {"crasher": body})
+    manager = PluginManager()
+    try:
+        with caplog.at_level(logging.WARNING, logger="hermes_cli.plugins"):
+            manager.discover_and_load()
+            from tests.waiting import wait_until
+            wait_until(lambda: "Plugin host for" in caplog.text, timeout=10)
+    finally:
+        manager.unload()
+        manager._plugin_host().shutdown()
+    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    exited = [m for m in warnings if "exited" in m]
+    assert exited, warnings
+    assert any("PLUGIN_HOST_BOOM_MARKER" in m for m in exited), exited
