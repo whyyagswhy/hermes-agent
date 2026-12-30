@@ -107,3 +107,18 @@ def test_first_render_surfaces_get_the_display_copy_while_values_stay_raw(monkey
         "answers": {qs[0]["qid"]: qs[0]["choices_offered"][1]}, "outcome": "submitted"}))
     assert asked[-1]["choices_offered"] == ["go\\u202edab", "go\\u202edab (2)"]
     assert result["responses"][0]["user_response"] == twins[1]
+
+
+def test_empty_shell_assignment_does_not_mask_the_program():
+    from agent.redact import redact_approval_display
+
+    for command in ("API_KEY= rm -rf build", "API_KEY= ./deploy.sh --prod",
+                    "API_KEY=\nrm -rf build", "API_KEY='' rm -rf build"):
+        assert redact_approval_display(command, force=True) == command
+    # A non-empty value is still masked; the program after it stays readable.
+    shown = redact_approval_display("API_KEY=sk-abc123def456ghi789jklmno rm -rf build", force=True)
+    assert "sk-abc123" not in shown and shown.endswith(" rm -rf build")
+    # Config-shaped spaced assignments stay masked, and lowercase shell names behave the same.
+    assert "topsecret" not in redact_approval_display("DB_PASSWORD = topsecret", force=True)
+    assert "sk-abc123" not in redact_approval_display("api_key = sk-abc123", force=True)
+    assert redact_approval_display("api_key= ./deploy.sh", force=True) == "api_key= ./deploy.sh"
