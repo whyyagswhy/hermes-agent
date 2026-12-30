@@ -3377,6 +3377,34 @@ def _prune_job_output(job_output_dir: Path, keep: int) -> int:
     return deleted
 
 
+# Interrupted atomic writes leave hidden `.output_*.tmp` files in the job's dir; they never match
+# the `*.md` count-limited prune, so they accumulated forever. Sweep stale ones (older than a day,
+# keeping any in-flight write and monitor snapshots such as `monitor_last_output.txt` untouched).
+# Files directly under `cron/output/` are left alone: `gateway/delivery.py::_save_full_output`
+# writes live `{job_id}_{timestamp}.txt` audit trails there and links them from delivered messages.
+_CRON_OUTPUT_RESIDUE_MAX_AGE_SECS = 24 * 60 * 60
+
+
+def _sweep_output_residue(job_output_dir: Path,
+                          max_age_secs: float = _CRON_OUTPUT_RESIDUE_MAX_AGE_SECS) -> int:
+    """Remove stale hidden `.output_*` temp files in *job_output_dir*; returns count deleted.
+    Age-gated; failures are swallowed like _prune_job_output."""
+    cutoff = time.time() - max_age_secs
+    deleted = 0
+    try:
+        candidates = [p for p in job_output_dir.glob(".output_*") if p.is_file()]
+    except OSError:
+        return 0
+    for stale in candidates:
+        try:
+            if stale.stat().st_mtime < cutoff:
+                stale.unlink()
+                deleted += 1
+        except OSError as exc:
+            logger.debug("Failed to prune cron output residue %s: %s", stale.name, exc)
+    return deleted
+
+
 def save_job_output(job_id: str, output: str):
     """Save job output to file."""
     ensure_dirs()
@@ -3387,7 +3415,10 @@ def save_job_output(job_id: str, output: str):
     atomic_write_text(output_file, output, tmp_prefix=".output_", mode=0o600)
     _secure_file(output_file)
     # Bound per-job output growth so long-running deploys don't fill the disk (#52383).
-    _prune_job_output(job_output_dir, _cron_output_keep())
+    keep = _cron_output_keep()
+    if keep > 0:
+        _prune_job_output(job_output_dir, keep)
+        _sweep_output_residue(job_output_dir)
     return output_file
 
 

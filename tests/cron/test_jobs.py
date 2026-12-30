@@ -1295,6 +1295,33 @@ class TestCronOutputRetention:
         assert _prune_job_output(d, keep=3) == 7
         assert sorted(p.name for p in d.glob("*.md")) == names[-3:]
 
+    def test_save_sweeps_stale_temp_residue(self, hermes_home):
+        import os
+        import time
+        from cron.jobs import _job_output_dir
+
+        job_dir = _job_output_dir("job1")
+        job_dir.mkdir(parents=True, exist_ok=True)
+        old = time.time() - 2 * 24 * 60 * 60
+        stale_tmp = job_dir / ".output_abandoned.tmp"
+        stale_tmp.write_text("partial", encoding="utf-8")
+        os.utime(stale_tmp, (old, old))
+        live_tmp = job_dir / ".output_inflight.tmp"
+        live_tmp.write_text("in flight", encoding="utf-8")
+        monitor = job_dir / "monitor_last_output.txt"
+        monitor.write_text("snapshot", encoding="utf-8")
+        os.utime(monitor, (old, old))
+        audit = job_dir.parent / "job1_20261201_101010.txt"
+        audit.write_text("delivered audit trail", encoding="utf-8")
+        os.utime(audit, (old, old))
+
+        save_job_output("job1", "hello")
+
+        assert not stale_tmp.exists()
+        assert live_tmp.exists()
+        assert monitor.exists()
+        assert audit.exists()
+
 
 # =========================================================================
 # claim_dispatch — pre-run one-shot crash safety (issue #38758)
