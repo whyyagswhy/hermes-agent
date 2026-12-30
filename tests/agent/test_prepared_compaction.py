@@ -600,6 +600,69 @@ def test_session_boundary_discards_candidate_and_running_pass(boundary):
     assert cc.prepared_compaction._entry is None and cc.prepared_compaction._pending is None
 
 
+def test_cache_eviction_lets_the_sessions_next_agent_join_a_running_pass():
+    """A gateway cache eviction keeps the session open: the running pass is handed to the session's next
+    agent and its compaction waits for it instead of starting a fresh summary."""
+    from agent.auxiliary_client import aux_progress_hook
+
+    msgs = _messages(30)
+    old = _compressor(session_id="evict-handoff")
+    old.gate = threading.Event()
+    running = pc.maybe_prepare(_agent(old), msgs, origin="tool-batch")
+    assert running is not None
+    pending = old.prepared_compaction._pending
+    pc.evict_for_agent(_agent(old))
+    assert not pending.cancelled.is_set(), "eviction must not cancel the session's running pass"
+    assert old.prepared_compaction._pending is None
+
+    new = _compressor(session_id="evict-handoff")
+    assert pc.maybe_prepare(_agent(new), msgs, origin="tool-batch") is None
+    assert new.prepared_compaction._pending is pending
+    threading.Thread(target=lambda: wait_until(lambda: pending.on_progress is not None) and old.gate.set()).start()
+    with aux_progress_hook(lambda: None):
+        compressed = new.compress(msgs, current_tokens=new.threshold_tokens + 1)
+    running.join(5.0)
+
+    assert [c["worker"] for c in old.calls] == [True], "the evicted agent's pass produced the summary"
+    assert new.calls == [], "the next agent spliced it instead of summarizing again"
+    assert "Summary v1" in _summary_row(compressed)["content"]
+
+
+def test_cache_eviction_running_pass_is_joined_without_a_prepare_hook_on_the_next_agent():
+    """A resumed session compresses before any prepare hook: adoption happens on the compression path."""
+    from agent.auxiliary_client import aux_progress_hook
+
+    msgs = _messages(30)
+    old = _compressor(session_id="evict-direct")
+    old.gate = threading.Event()
+    running = pc.maybe_prepare(_agent(old), msgs, origin="tool-batch")
+    assert running is not None
+    pending = old.prepared_compaction._pending
+    pc.evict_for_agent(_agent(old))
+    new = _compressor(session_id="evict-direct")
+    threading.Thread(target=lambda: wait_until(lambda: pending.on_progress is not None) and old.gate.set()).start()
+    with aux_progress_hook(lambda: None):
+        compressed = new.compress(msgs, current_tokens=new.threshold_tokens + 1)
+    running.join(5.0)
+    assert [c["worker"] for c in old.calls] == [True]
+    assert new.calls == []
+    assert "Summary v1" in _summary_row(compressed)["content"]
+
+
+def test_close_of_an_evicted_agent_discards_its_parked_pass():
+    msgs = _messages(30)
+    old = _compressor(session_id="evict-close")
+    old.gate = threading.Event()
+    running = pc.maybe_prepare(_agent(old), msgs, origin="tool-batch")
+    assert running is not None
+    pending = old.prepared_compaction._pending
+    pc.evict_for_agent(_agent(old))
+    pc.release_for_agent(_agent(old))
+    assert pending.cancelled.is_set()
+    old.gate.set()
+    running.join(5.0)
+
+
 def test_same_session_rebind_keeps_the_candidate():
     cc = _compressor()
     msgs = _messages(30)

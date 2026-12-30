@@ -72,6 +72,7 @@ import sqlite3
 import sys
 import threading
 import time
+import weakref
 from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Optional
 
@@ -310,7 +311,7 @@ def defer_for_running_prepared(
     if provider_overflow:
         return False
     compressor = agent.context_compressor
-    prepared = _prepared_state(compressor)
+    prepared = _take_over_parked_state(compressor)
     if not isinstance(prepared, PreparedCompaction) or not prepared.has_running_pass():
         return False
     # Only the built-in compressor holds a PreparedCompaction, and it always binds ``_session_id``.
@@ -399,7 +400,7 @@ def is_deferred_prepared_active(agent: Any) -> bool:
     if not isinstance(marker, tuple) or len(marker) != 2:
         return False
     sid, pending = marker
-    prepared = _prepared_state(agent.context_compressor)
+    prepared = _take_over_parked_state(agent.context_compressor)
     if (
         isinstance(sid, str)
         and sid == agent.session_id
@@ -1087,11 +1088,123 @@ def stop_checkpoint_for_agent(agent: Any) -> None:
 
 
 def release_for_agent(agent: Any) -> None:
-    """The agent is being released (cache eviction, rewind, close): no compaction of it can splice the summary,
+    """The agent is being released (rewind, close): no compaction of it can splice the summary,
     so a completed one is saved for the session's next agent and a running pass is cancelled."""
     compressor, prepared = _agent_prepared(agent)
     if prepared is not None:
+        _drop_parked_owned(compressor)
         prepared.save(compressor, "agent released", "agent_released")
+
+
+_PARKED_LIMIT = 4
+_parked_lock = threading.Lock()
+_parked_passes: dict[str, tuple[weakref.ReferenceType, PreparedCompaction]] = {}
+
+
+def _parked_engine_ref(engine: Any) -> Any:
+    try:
+        return weakref.ref(engine)
+    except TypeError:
+        return lambda: None
+
+
+def _take_parked_pass(engine: Any, session_id: Optional[str]) -> Optional[PreparedCompaction]:
+    """The running pass a cache-evicted agent of *session_id* parked for this engine, once. The evicted
+    engine is never given its own pass back."""
+    if not session_id:
+        return None
+    with _parked_lock:
+        parked = _parked_passes.get(session_id)
+        if parked is None or parked[0]() is engine:
+            return None
+        _parked_passes.pop(session_id, None)
+    return parked[1]
+
+
+def _drop_parked_pass(session_id: Optional[str]) -> None:
+    if not session_id:
+        return
+    with _parked_lock:
+        parked = _parked_passes.pop(session_id, None)
+    if parked is not None:
+        parked[1].discard("session reset", "user_reset")
+
+
+def _take_over_parked_state(compressor: Any) -> Any:
+    """The engine's prepared state, taking over a running pass a cache-evicted agent of this session
+    parked, once."""
+    engine = _preparing_engine(compressor)
+    if engine is None:
+        return None
+    state = engine.prepared_compaction
+    parked = _take_parked_pass(engine, compressor._session_id)
+    if parked is None:
+        return state
+    with state._lock:
+        busy = state._entry is not None or state._pending is not None
+    if busy:
+        parked.discard("superseded by a newer prepared summary", "superseded")
+        return state
+    with parked._lock:
+        parked._needs_provider_context = parked._needs_provider_context or state._needs_provider_context
+        parked._retry_after = max(parked._retry_after, state._retry_after)
+    parked._unchecked = True
+    engine.prepared_compaction = parked
+    return parked
+
+
+def _drop_parked_owned(compressor: Any) -> None:
+    engine = _preparing_engine(compressor)
+    if engine is None:
+        return
+    dropped = []
+    with _parked_lock:
+        for session_id, (owner, state) in list(_parked_passes.items()):
+            if owner() is engine:
+                _parked_passes.pop(session_id, None)
+                dropped.append(state)
+    for state in dropped:
+        state.discard("agent released", "agent_released")
+
+
+def evict_for_agent(agent: Any) -> None:
+    """The gateway cache evicted *agent* while its session stays open (tool surface or instructions changed):
+    save a completed summary as on release, and park a running pass for the session's next agent instead of
+    cancelling it, so that agent's compaction can wait for the same work."""
+    compressor, prepared = _agent_prepared(agent)
+    if prepared is None:
+        return
+    engine = _preparing_engine(compressor)
+    session_id = compressor._session_id
+    if engine is None or not session_id or not prepared.has_running_pass():
+        prepared.save(compressor, "agent released", "agent_released")
+        return
+    prepared._unchecked = True
+    stale = []
+    with _parked_lock:
+        previous = _parked_passes.get(session_id)
+        if previous is not None:
+            stale.append(previous[1])
+        _parked_passes[session_id] = (_parked_engine_ref(engine), prepared)
+        while len(_parked_passes) > _PARKED_LIMIT:
+            oldest = next(iter(_parked_passes))
+            dropped_entry = _parked_passes.pop(oldest)
+            if dropped_entry is not None and dropped_entry[1] is not prepared:
+                stale.append(dropped_entry[1])
+    if engine.prepared_compaction is prepared:
+        engine.prepared_compaction = PreparedCompaction()
+    for old in stale:
+        old.discard("evicted pass superseded or expired", "superseded")
+    with prepared._lock:
+        completed = prepared._entry is not None
+    if completed:
+        with _parked_lock:
+            current = _parked_passes.get(session_id)
+            ours = current is not None and current[1] is prepared
+            if ours:
+                _parked_passes.pop(session_id, None)
+        if ours:
+            prepared.save(compressor, "agent released", "agent_released")
 
 
 def revalidate_for_agent(agent: Any) -> None:
@@ -1113,7 +1226,10 @@ def save_for_agent(agent: Any) -> None:
 def forget_saved(store: Any, session_id: Optional[str]) -> None:
     """/new or /reset with no live agent to forget through: delete the summary saved for *session_id* on *store*
     (the owning profile's storage interface handle; None is a no-op). Best-effort, like every saved-state write."""
-    if store is None or not session_id:
+    if not session_id:
+        return
+    _drop_parked_pass(session_id)
+    if store is None:
         return
     from persistence.core.errors import PersistenceError
 
@@ -1145,7 +1261,7 @@ def adopt(compressor: Any, prepared: PreparedSummary) -> None:
     """Leave the live compressor as the inline summary call would have: the summary is the iterative base,
     failure state cleared, the pass's main-model fallback (if any) carried over, its call in the telemetry. A
     restored summary's pass ran on another agent, so its per-call state is never applied here."""
-    state = _prepared_state(compressor)
+    state = _take_over_parked_state(compressor)
     # The live built-in compressor (``_record_summary_success`` below is its own), which sets this in ``__init__``.
     telemetry = compressor._active_compression_telemetry
     if state is not None:
@@ -1166,7 +1282,10 @@ def adopt(compressor: Any, prepared: PreparedSummary) -> None:
 
 def maybe_prepare(agent: Any, messages: list[dict[str, Any]], *, origin: str) -> Optional[threading.Thread]:
     """Turn-loop hook; a no-op unless ``compression.prepare_ahead`` gave the compressor state."""
-    compressor, state = _agent_prepared(agent)
+    compressor, _ = _agent_prepared(agent)
+    if compressor is None:
+        return None
+    state = _take_over_parked_state(compressor)
     if state is None:
         return None
     compressor.adopt_main_credential(agent)  # the worker copy summarizes with the key the agent sends now (#138469)

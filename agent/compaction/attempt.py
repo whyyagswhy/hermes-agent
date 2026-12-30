@@ -1580,12 +1580,14 @@ class CompactionWindowMixin:
         tail. ``fresh`` compactions (a focus topic, ``/compress here N``, overflow recovery, memory-provider
         context) summarize anew, and once a memory provider supplies context no further summaries are
         prepared (each would be thrown away)."""
-        if self.prepared_compaction is None:
+        from agent.compaction.modes.prepared import _take_over_parked_state
+        state = _take_over_parked_state(self)
+        if state is None:
             return None
-        self.prepared_compaction.restore(self)  # a summary the session's previous agent saved when it closed
+        state.restore(self)  # a summary the session's previous agent saved when it closed
         if provider_context:
-            self.prepared_compaction.stop_for_provider_context()
-        prepared = self.prepared_compaction.take(
+            state.stop_for_provider_context()
+        prepared = state.take(
             messages, self._session_id, compress_start, eligible=not (fresh or provider_context),
         )
         if prepared is not None and self._user_leading_tail_cut(messages, compress_start, prepared.compress_end) != prepared.compress_end:
@@ -1598,13 +1600,17 @@ class CompactionWindowMixin:
     def _save_prepared_summary(self) -> None:
         """The chat leaves this compressor (session end, rebind): keep its completed prepared summary on the
         session row for the session's next agent."""
-        if self.prepared_compaction is not None:
-            self.prepared_compaction.save(self, "chat closed", "chat_closed")
+        from agent.compaction.modes.prepared import _take_over_parked_state
+        state = _take_over_parked_state(self)
+        if state is not None:
+            state.save(self, "chat closed", "chat_closed")
 
     def _forget_prepared_summary(self) -> None:
         """``on_session_reset``: the summary in memory goes with the reset (``user_reset``). The saved copy is not
         touched here: a /resume or /branch switch also resets, after saving the chat it leaves
         (``modes.prepared.save_for_agent``); /new and /reset delete it (``forget_for_agent``)."""
+        from agent.compaction.modes.prepared import _drop_parked_pass
+        _drop_parked_pass(self._session_id)
         if self.prepared_compaction is not None:
             self.prepared_compaction.discard("user reset", "user_reset")
 
