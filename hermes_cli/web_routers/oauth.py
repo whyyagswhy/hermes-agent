@@ -818,10 +818,22 @@ async def disconnect_oauth_provider(
             _log.info("oauth/disconnect: %s", provider_id)
             return {"ok": True, "provider": provider_id}
         try:
-            from hermes_cli.auth import clear_provider_auth, invalidate_nous_auth_status_cache
+            from hermes_cli.auth import clear_provider_auth, get_provider_auth_state, invalidate_nous_auth_status_cache
+            prior_state = get_provider_auth_state(provider_id) if provider_id == "nous" else None
             cleared = clear_provider_auth(provider_id)
             if provider_id == "nous":
                 invalidate_nous_auth_status_cache()
+                if cleared:
+                    # A profile logout clears the cross-profile store too, so the next start or
+                    # Connect for an app cannot re-adopt the account that was just removed.
+                    from hermes_cli.anon_auth import is_guest_state
+                    if not is_guest_state(prior_state):
+                        from hermes_cli.auth_nous import _clear_shared_nous_state, _nous_shared_store_path
+                        _clear_shared_nous_state("logout")
+                        if _nous_shared_store_path().exists():
+                            raise HTTPException(500, detail=(
+                                f"Signed out of {provider['name']}, but the Nous login shared by your profiles "
+                                "could not be removed; delete the shared nous_auth.json file to finish signing out."))
             if not cleared:
                 raise _disconnect_http_error(409, provider["name"])
             _log.info("oauth/disconnect: %s (cleared=%s)", provider_id, cleared)
