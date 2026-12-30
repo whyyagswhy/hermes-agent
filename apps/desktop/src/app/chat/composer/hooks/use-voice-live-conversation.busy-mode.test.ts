@@ -191,7 +191,7 @@ describe('Live voice: each queued request is its own owner admission', () => {
     push('a-1', 'assistant', 'The build passed. The release')
     await wait(2_000)
 
-    expect(gptLive.sent).toEqual([['del-1', 'The build passed.']])
+    expect(gptLive.sent).toEqual([[null, 'The build passed.']])
 
     await reading(400)
     ;(chat.messages.at(-1)!.parts[0] as { text: string }).text = 'The build passed. The release is ready.'
@@ -202,7 +202,7 @@ describe('Live voice: each queued request is its own owner admission', () => {
     await reading(1_000)
 
     // Still reading A's first sentence: A's second and B's first wait in the queue.
-    expect(gptLive.sent).toEqual([['del-1', 'The build passed.']])
+    expect(gptLive.sent).toEqual([[null, 'The build passed.']])
     expect(transport.speak.map(([, text]) => text)).toEqual([
       'The build passed.',
       'The release is ready.',
@@ -215,7 +215,7 @@ describe('Live voice: each queued request is its own owner admission', () => {
     await wait(5_000)
 
     expect(gptLive.sent).toEqual([
-      ['del-1', 'The build passed.'],
+      [null, 'The build passed.'],
       ['del-1', 'The release is ready.']
     ])
   })

@@ -70,6 +70,13 @@ const STOP_FOLLOW_UP_MS = 1_500
 // first status note waits until that acknowledgement has had time to start.
 const PROGRESS_NOTE_HOLD_MS = 2_500
 
+/** The delegation a hand-off names: GPT-Live closes a task on any commentary carrying its
+ *  delegation id, so mid-turn progress commentary is sent without one; only the settled reply and
+ *  its wrap-up name the delegation. */
+function handOffDelegationId(mode: LiveEngineMode, final: boolean, delegationId: string): null | string {
+  return !final && mode === 'gpt-live' ? null : delegationId
+}
+
 type DelegationHeard = ReturnType<typeof delegationPrompt>
 
 interface VoiceLiveConversationOptions {
@@ -1274,7 +1281,21 @@ export function useVoiceLiveConversation({
       onSpeechUnheard: whileCurrent((ids, delegationId) => {
         const retryable = handOffs.unheard(ids)
 
-        if (!retryable.length || !delegationId) {
+        if (!retryable.length) {
+          return
+        }
+
+        // GPT-Live progress commentary carries no delegation id; while its turn still holds the
+        // call, the reply hands those sentences over again like any other unheard hand-off.
+        if (delegationId === null) {
+          if (delegationRef.current === null) {
+            return
+          }
+
+          retryable.forEach(record => (record.unmarked = true))
+          ledger.unmark(retryable.flatMap(record => record.sentences))
+          resultFlowingRef.current = false
+
           return
         }
 
@@ -1493,7 +1514,8 @@ export function useVoiceLiveConversation({
       const mayRelease = resultFlowingRef.current ? !floorRef.current.userTalking(now) : floorRef.current.free(now)
 
       if (unsaid.length > 0 && mayRelease) {
-        handOffs.handOver(unsaid, content => session.speak(delegationId, content))
+        const handOffId = handOffDelegationId(modeRef.current, final, delegationId)
+        handOffs.handOver(unsaid, content => session.speak(handOffId, content))
         ledger.mark(unsaid)
         handOffs.userSpoke = false
         resultFlowingRef.current = true
