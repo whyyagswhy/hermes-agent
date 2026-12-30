@@ -294,9 +294,10 @@ class LocalSessionPolicy:
     @property
     def followed_sections(self):
         # The hosted member's stored policy already identifies its owner, including
-        # rooms created before route following. Keep its tool and approval policy frozen.
+        # rooms created before route following. Keep its approval policy and non-MCP
+        # tools frozen; its MCP servers follow the profile like its model route.
         if self.source == 'bot_room' and not self.ignore_user_config:
-            return FOLLOW_MODEL_SECTIONS
+            return (*FOLLOW_MODEL_SECTIONS, 'mcp_servers')
         if not self.follows_profile:
             return ()
         return (*FOLLOW_SECTIONS, 'mcp_servers') if self.follows_mcp else FOLLOW_SECTIONS
@@ -318,11 +319,23 @@ class LocalSessionPolicy:
     def current_toolsets(self, config):
         """The next turn's toolsets from its resolved *config*: a following session without an explicit
         toolset pick runs the profile's current selection (main #124211), else the frozen launch set."""
+        if self.source == 'bot_room' and not self.ignore_user_config:
+            return self._room_toolsets(config)
         if not self.follows_mcp:
             return self.toolsets
         # The workspace decision is the creation-time one: a project file the agent writes mid-session must
         # not switch this conversation's toolsets (prompt cache). Only a profile change (``focus`` off) does.
         return tuple(sorted(_resolve_toolsets({}, config, self.source, self.safe_mode, self.coding_posture)))
+
+    def _room_toolsets(self, config):
+        """The hosted member's frozen toolsets with its MCP servers taken from *config*: the profile's current
+        enabled servers its toolsets select (``platform_toolsets`` / ``no_mcp`` respected)."""
+        from gateway.session_policy_refresh import _server_toolsets
+        from tools.toolsets import _get_platform_tools, enabled_mcp_server_names
+        frozen = json.loads(self.config_json).get('mcp_servers') or {}
+        servers = enabled_mcp_server_names(config) & _get_platform_tools(config, 'cli')
+        drop = _server_toolsets(set(frozen) | set(config.get('mcp_servers') or {}), servers)
+        return tuple(sorted((set(self.toolsets) - drop) | servers))
 
     def current_reasoning_config(self, runner, session_key=None):
         """The next turn's reasoning: a typed session /reasoning (the messaging handler's override), else
