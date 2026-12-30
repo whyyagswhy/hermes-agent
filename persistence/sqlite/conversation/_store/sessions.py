@@ -256,7 +256,8 @@ def _collect_delegate_child_ids(conn, parent_ids: list[str]) -> list[str]:
 
 def _delete_delegate_children(conn, parent_ids: list[str], *, media_root: str) -> list[str]:
     ids = _collect_delegate_child_ids(conn, parent_ids)
-    from persistence.sqlite.conversation._store.retirement import retire_sessions
+    from persistence.sqlite.conversation._store.retirement import discard_held_queued, retire_sessions
+    discard_held_queued(conn, ids)
     retire_sessions(conn, ids, media_root=media_root)
     for chunk in _id_chunks(ids):
         ph = _session_ids_placeholders(chunk)
@@ -1771,7 +1772,8 @@ def delete_session(
             for covered_id, expected in expected_display_messages.items()
         ):
             return False
-        from persistence.sqlite.conversation._store.retirement import retire_sessions
+        from persistence.sqlite.conversation._store.retirement import discard_held_queued, retire_sessions
+        discard_held_queued(conn, scope)
         retire_sessions(conn, scope, media_root=media_root)
         delegate_ids = _delete_delegate_children(conn, scope, media_root=media_root)
         for sid in scope:  # orphan remaining children (branches) so FK is satisfied
@@ -1911,7 +1913,8 @@ def delete_sessions(
             if not existing:
                 return 0
             expanded = expand(existing)
-        from persistence.sqlite.conversation._store.retirement import retire_sessions
+        from persistence.sqlite.conversation._store.retirement import discard_held_queued, retire_sessions
+        discard_held_queued(conn, expanded)
         retire_sessions(conn, expanded, media_root=media_root)
         delegate_ids = _delete_delegate_children(conn, expanded, media_root=media_root)
         for chunk in _id_chunks(expanded):

@@ -66,7 +66,7 @@ def delete_in_transaction(holder, conn, session_id, payload, *, media_root, owne
     from ._runtime_guards import require_idle, delete_targets
     from ..conversation._store.core import _delete_unreferenced_system_prompts
     from ..conversation._store.messages import _bump_conversation_generation
-    from ..conversation._store.retirement import retire_sessions
+    from ..conversation._store.retirement import discard_held_queued, retire_sessions
     targets = delete_targets(conn, session_id, owner)
     if payload.get('keep_pinned'):
         # In the writer's transaction, over the writer's own target walk: a pin set after the caller's
@@ -74,6 +74,7 @@ def delete_in_transaction(holder, conn, session_id, payload, *, media_root, owne
         if conn.execute('SELECT 1 FROM sessions WHERE COALESCE(pinned, 0) = 1 AND id IN (SELECT value FROM json_each(?))',
                         (json.dumps(targets),)).fetchone() is not None:
             raise AuthorityRefusal('session_pinned', field='session_id', detail='the delete would remove a pinned chat')
+    discard_held_queued(conn, targets)
     require_idle(holder, conn, targets)
     retire_sessions(conn, targets, media_root=media_root)
     # A deleted chat's legacy binding goes with it once no receipt is left for it to bind (a pruned reset ancestor's

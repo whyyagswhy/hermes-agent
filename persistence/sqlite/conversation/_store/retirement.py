@@ -7,7 +7,7 @@ from persistence.core.errors import AuthorityRefusal
 from persistence.conversation.sessions import PROVIDER_OUTAGE_PREFIX
 from persistence.sqlite._state.keys import admission_fingerprint, prefix_range
 from persistence.core.canonical import canonical_json as _json
-from persistence.sqlite.authority._queue_hold import QUEUE_HOLD_PREFIX
+from persistence.sqlite.authority._queue_hold import QUEUE_HOLD_PREFIX, held_requests
 
 
 RETIRED_PREFIX = 'gateway.retired_session.v1.'
@@ -18,6 +18,23 @@ VIEWER_CLOSE_PREFIX = 'gateway.viewer_close.v1:'
 
 def retired_in(conn, session_id):
     return conn.execute('SELECT 1 FROM state_meta WHERE key=?', (RETIRED_PREFIX + session_id,)).fetchone() is not None
+
+
+def discard_held_queued(conn, session_ids):
+    """An explicit delete drops the queued input a person's Stop holds on *session_ids*. The queue is
+    paused, so those rows cannot run; a paused queue must not fence the delete of its chat. The queue
+    counts as paused only while the stored hold names a queued row: a hold whose rows were already
+    cancelled is stale, and a queued row it does not name is live input that still refuses the delete."""
+    for sid in session_ids:
+        held = held_requests(conn, sid)
+        if not held:
+            continue
+        if conn.execute("SELECT 1 FROM session_admissions WHERE target_session_id=? AND status='queued' "
+                        "AND request_id IN (SELECT value FROM json_each(?)) LIMIT 1",
+                        (sid, json.dumps(sorted(held)))).fetchone() is None:
+            continue
+        conn.execute("UPDATE session_admissions SET status='terminal',outcome='cancelled' "
+                     "WHERE target_session_id=? AND status='queued'", (sid,))
 
 
 def create_conflict(conn, session_id):

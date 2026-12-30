@@ -14,7 +14,7 @@ from persistence.sqlite.authority._runtime_ends import begin_runtime_epoch
 from persistence.sqlite.authority._runtime_retirement import delete_in_transaction, retired_session
 from persistence.sqlite.conversation._store.messages import append_message, get_messages
 from persistence.sqlite.conversation._store.retirement import RETIRED_PREFIX, retire_terminal_receipts
-from persistence.sqlite.conversation._store.sessions import create_session, delete_session, get_session
+from persistence.sqlite.conversation._store.sessions import create_session, delete_session, delete_sessions, get_session
 from persistence.sqlite.conversation._store.usage import update_token_counts
 from persistence.sqlite.workers._executions import register_worker_execution
 from persistence.sqlite.workers._receipt import mutate_worker_execution
@@ -98,6 +98,59 @@ def test_nonterminal_obligations_prevent_any_retirement(store):
         assert get_session(holder, status) is not None
         with holder._read_ctx() as c:
             assert not c.execute("SELECT 1 FROM state_meta WHERE key LIKE 'gateway.retired_session.v1.%'").fetchall()
+
+
+def test_delete_discards_the_queued_input_a_stop_holds(store):
+    """A person's Stop pauses the queue durably: those rows cannot run, so an explicit delete must drop
+    them with their chat instead of refusing session_busy forever."""
+    holder = store.holder()
+    epoch = begin_runtime_epoch(holder, instance_id='owner')
+    create_session(holder, 'held', 'api_server')
+    admission, _ = admit_session_input(holder, epoch=epoch, principal_id='api', session_id='held',
+                                       request_id='stopped', payload={'text': 'stopped'})
+    store.admissions.hold_queue(epoch=epoch, session_id='held', request_ids=['stopped'])
+    holder._execute_write(lambda c: delete_in_transaction(holder, c, 'held', {}, media_root=MEDIA_ROOT))
+    assert get_session(holder, 'held') is None
+    assert get_session_admission(holder, admission_id=admission['admission_id'])['outcome'] == 'cancelled'
+    assert store.admissions.queue_hold(session_id='held') == frozenset()
+
+
+def test_a_queued_row_without_a_hold_still_fences_delete(store):
+    holder = store.holder()
+    epoch = begin_runtime_epoch(holder, instance_id='owner')
+    create_session(holder, 'waiting', 'api_server')
+    admit_session_input(holder, epoch=epoch, principal_id='api', session_id='waiting',
+                        request_id='queued', payload={'text': 'queued'})
+    with pytest.raises(AuthorityRefusal, match='session_busy'):
+        holder._execute_write(lambda c: delete_in_transaction(holder, c, 'waiting', {}, media_root=MEDIA_ROOT))
+    assert get_session(holder, 'waiting') is not None
+
+
+def test_a_stale_hold_does_not_cancel_a_newer_queued_row(store):
+    holder = store.holder()
+    epoch = begin_runtime_epoch(holder, instance_id='owner')
+    create_session(holder, 'waiting', 'api_server')
+    store.admissions.hold_queue(epoch=epoch, session_id='waiting', request_ids=['cancelled'])
+    row, _ = admit_session_input(holder, epoch=epoch, principal_id='api', session_id='waiting',
+                                 request_id='fresh', payload={'text': 'fresh'})
+    with pytest.raises(AuthorityRefusal, match='session_busy'):
+        holder._execute_write(lambda c: delete_in_transaction(holder, c, 'waiting', {}, media_root=MEDIA_ROOT))
+    assert get_session_admission(holder, admission_id=row['admission_id'])['status'] == 'queued'
+
+
+def test_a_skipped_busy_session_keeps_its_held_queue(store):
+    holder = store.holder()
+    epoch = begin_runtime_epoch(holder, instance_id='owner')
+    create_session(holder, 'busy', 'api_server')
+    admit_session_input(holder, epoch=epoch, principal_id='api', session_id='busy',
+                        request_id='running', payload={'text': 'running'})
+    claim_session_input(holder, epoch=epoch, session_id='busy')
+    held, _ = admit_session_input(holder, epoch=epoch, principal_id='api', session_id='busy',
+                                  request_id='stopped', payload={'text': 'stopped'})
+    store.admissions.hold_queue(epoch=epoch, session_id='busy', request_ids=['stopped'])
+    count, _ = delete_sessions(holder, ['busy'], exclude_active_write_guards=True, media_root=MEDIA_ROOT)
+    assert count == 0
+    assert get_session_admission(holder, admission_id=held['admission_id'])['status'] == 'queued'
 
 
 def test_late_accounting_backfill_cannot_resurrect_a_retired_session(store):

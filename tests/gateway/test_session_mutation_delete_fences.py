@@ -32,3 +32,25 @@ async def test_delete_cannot_remove_a_live_delegate_without_a_claim(tmp_path):
             assert db.sessions.get('child') is not None
         finally:
             await owner.close()
+
+
+@pytest.mark.asyncio
+async def test_delete_removes_a_chat_whose_queue_a_stop_holds(tmp_path):
+    with open_persistence(profile_scope(home=tmp_path)) as db:
+        seed_session(db, 'held', 'test')
+        epoch = db.runtime.begin_epoch(instance_id='owner')
+        db.admissions.admit(epoch=epoch, principal_id='human', session_id='held', request_id='stopped',
+                            payload={'text': 'stopped'})
+        db.admissions.hold_queue(epoch=epoch, session_id='held', request_ids=['stopped'])
+        authority = SessionAuthority(SimpleNamespace(_draining=False), profile_id='owned', instance_id='owner',
+                                     epoch=epoch, persistence=storage_handle(tmp_path))
+        authority.sessions['held'] = LiveSession(None, 'route')
+        owner = AuthorityConnection(authority, object(), {'user_id': 'human'})
+        try:
+            response = await owner.dispatch({'id': 1, 'method': 'session.mutate', 'params': {'session_id': 'held',
+                'request_id': 'delete', 'expected_revision': 0, 'expected_generation': 0,
+                'operation': 'delete', 'payload': {}}})
+            assert 'error' not in response, response
+            assert db.sessions.get('held') is None
+        finally:
+            await owner.close()
