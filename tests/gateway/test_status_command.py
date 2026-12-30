@@ -409,6 +409,43 @@ async def test_status_command_default_route_keeps_runtime_endpoint_and_context_p
 
 
 @pytest.mark.asyncio
+async def test_status_command_names_named_custom_provider_for_live_agent(tmp_path, monkeypatch):
+    """A live agent on a named custom endpoint shows its configured entry identity, not the bare
+    ``custom`` adapter class shared by every named endpoint (#179686)."""
+    wolverine_url = "http://10.245.246.143:9000/v1"
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / "config.yaml").write_text(
+        "model: {default: muse-glimmer-1.5-30b, provider: custom:Wolverine}\n"
+        "custom_providers:\n"
+        f"  - name: Widow\n    base_url: http://10.245.133.66:9000/v1\n    model: muse-glimmer-1.5-30b\n"
+        f"  - name: Wolverine\n    base_url: {wolverine_url}\n    model: muse-glimmer-1.5-30b\n"
+    )
+    monkeypatch.setenv("HERMES_HOME", str(home))
+    session_entry = SessionEntry(
+        session_key=build_session_key(_make_source()),
+        session_id="sess-1",
+        created_at=datetime.now(),
+        updated_at=datetime.now(),
+        platform=Platform.TELEGRAM,
+        chat_type="dm",
+    )
+    runner = _make_runner(session_entry)
+    runner._running_agents[build_session_key(_make_source())] = SimpleNamespace(
+        model="muse-glimmer-1.5-30b",
+        provider="custom",
+        requested_provider="custom:Wolverine",
+        base_url=wolverine_url,
+        context_compressor=_engine(100, 100_000),
+        interrupt=MagicMock(),
+    )
+
+    result = await runner._handle_message(_make_event("/status"))
+
+    assert "**Model:** `muse-glimmer-1.5-30b` (custom:Wolverine)" in result
+
+
+@pytest.mark.asyncio
 async def test_agents_command_reports_active_agents_and_processes(monkeypatch):
     session_key = build_session_key(_make_source())
     session_entry = SessionEntry(

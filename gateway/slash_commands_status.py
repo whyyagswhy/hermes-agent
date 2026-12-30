@@ -342,6 +342,18 @@ class GatewayStatusCommandsMixin:
         model_name, provider_name, context_used, context_total, route = _status_model_route(
             status_agent, active_override, persisted_route, session_row, session_entry, snapshot
         )
+        agent_found = status_agent is not None and status_agent is not _AGENT_PENDING_SENTINEL
+        if (agent_found and provider_name.lower() == "custom"
+                and _clean_str(getattr(status_agent, "provider", "")).lower() == "custom"
+                and _clean_str(getattr(status_agent, "model", "")) == model_name):
+            # The live agent reports the bare ``custom`` adapter class shared by every named
+            # endpoint: name the configured entry the session actually runs on (#179686).
+            from hermes_cli.runtime_provider_custom import session_provider_identity
+            with self._profile_scope_for_source(source):
+                provider_name = session_provider_identity(
+                    provider_name, getattr(status_agent, "requested_provider", None),
+                    route.get("base_url") or getattr(status_agent, "base_url", None), model_name,
+                ) or provider_name
         if not context_total and model_name:
             # Same resolver /context uses (off-loop: it can probe /models). A window the resolver only
             # invented (unknown model → DEFAULT_FALLBACK_CONTEXT) stays hidden rather than being shown
