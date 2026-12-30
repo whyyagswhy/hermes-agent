@@ -94,6 +94,20 @@ def test_attach_without_an_owner_reports_the_bootstrap_verdict(home):
     assert "ticket" not in result and "url" not in result
 
 
+def test_a_start_that_died_keeps_every_detail_line_as_a_verdict():
+    """A failed start's output stays on ``gateway <state>:`` lines, so clients that echo verdict
+    lines surface all of it instead of dropping the raw continuation lines."""
+    from types import SimpleNamespace
+
+    from hermes_cli.gateway_runtime_attach import failure_message
+
+    receipt = SimpleNamespace(state="inaccessible", reason_code="runtime_exited", detail="out1\nout2")
+    assert failure_message(receipt) == (
+        "gateway inaccessible: runtime_exited\n"
+        "gateway inaccessible: out1\n"
+        "gateway inaccessible: out2")
+
+
 @pytest.mark.platforms("linux", "macos")
 def test_a_ready_owner_that_refuses_the_ticket_is_one_bounded_verdict(home):
     """No ticket store: the owner answers identify (ready) but refuses session-ticket. A client that
