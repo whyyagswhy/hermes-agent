@@ -667,6 +667,32 @@ def _split_volume_spec(spec: str) -> tuple[str, str] | None:
     return parts[:2] if parts else None
 
 
+def _user_bind_source_missing(spec: str, env: dict | None = None) -> str | None:
+    """The host path of a user bind mount when it is missing on this machine, else None.
+
+    Docker's ``-v`` creates a missing bind source as a directory on the daemon host
+    instead of failing, so an explicit ``terminal.docker_volumes`` bind whose source
+    vanished leaves a stray root-owned directory (and exit 125 when the destination
+    expects a file). A named volume (no path) and a remote daemon cannot be checked
+    here and stay untouched.
+    """
+    merged = {**os.environ, **(env or {})}
+    host = str(merged.get("DOCKER_HOST") or "")
+    if host and not host.startswith(("unix://", "npipe://")):
+        return None
+    context = str(merged.get("DOCKER_CONTEXT") or "")
+    if context and context != "default":
+        return None
+    if merged.get("CONTAINER_HOST"):
+        return None
+    parts = _volume_spec_parts(spec)
+    if parts is None:
+        return None
+    source = parts[0]
+    bind = source.startswith("/") or (os.name == "nt" and _is_windows_drive_path(source))
+    return source if bind and not os.path.exists(source) else None
+
+
 def _container_mount_taken(volume_args: list[str], mount: str) -> bool:
     target = mount.rstrip("/") or "/"
     for arg in volume_args:
@@ -934,6 +960,12 @@ class DockerEnvironment(BaseEnvironment):
                 continue
             if ":" not in vol:
                 logger.warning("Docker volume '%s' missing colon, skipping", vol)
+                continue
+            if missing := _user_bind_source_missing(vol, getattr(self, "_env", None)):
+                logger.warning(
+                    "Docker volume '%s' skipped: host source %s does not exist; refusing to let "
+                    "Docker create a directory there. Restore the path or update terminal.docker_volumes.",
+                    vol, missing)
                 continue
             volume_args.extend(["-v", vol])
         workspace_explicitly_mounted = _container_mount_taken(volume_args, "/workspace")
