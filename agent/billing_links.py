@@ -84,6 +84,12 @@ def _resolve_provider_link(slug: str, base_url: str) -> tuple[str, Optional[str]
     )
     if hit:
         return hit.label, hit.url
+    if slug == "custom" or slug.startswith("custom:"):
+        from hermes_cli.providers import configured_custom_provider_name
+
+        configured = configured_custom_provider_name(slug, base)
+        if configured:
+            return configured, None
     return slug.replace("_", " ").replace("-", " ").strip().title() or "your provider", None
 
 

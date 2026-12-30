@@ -134,6 +134,13 @@ def _api_key_env(provider: str) -> str:
 
 def _provider_label(provider: str) -> str:
     try:
+        slug = (provider or "").strip().lower()
+        if slug == "custom" or slug.startswith("custom:"):
+            from hermes_cli.providers import configured_custom_provider_name
+
+            configured = configured_custom_provider_name(provider)
+            if configured:
+                return configured
         from hermes_cli.models import provider_label
 
         return provider_label(provider)

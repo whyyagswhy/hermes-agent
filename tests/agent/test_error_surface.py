@@ -506,3 +506,25 @@ def test_turn_tool_tally_keeps_retryable_when_all_calls_were_not_started_or_expl
     assert explicit_false["tools_may_have_run"] is False
 
 
+def test_named_custom_provider_surface_names_the_configured_provider(monkeypatch):
+    """A named custom endpoint's card names its configured provider, not the generic custom
+    bucket. #179625: a custom provider's billing/quota card read "custom" instead."""
+    cfg = {
+        "model": {"default": "m1", "provider": "myrelay", "base_url": "https://relay.example.com/v1"},
+        "providers": {"myrelay": {"name": "My Relay", "base_url": "https://relay.example.com/v1"}},
+    }
+    monkeypatch.setattr("hermes_cli.config.load_config", lambda *a, **k: cfg)
+    surface = build_error_surface_from_result(_failed_result("billing"), provider="custom")
+    assert surface["provider_label"] == "My Relay"
+
+    from agent.billing_links import build_billing_block
+
+    block = build_billing_block(provider="custom", base_url="https://relay.example.com/v1", model="m1")
+    assert block.provider_label == "My Relay"
+
+
+def test_bare_custom_endpoint_keeps_generic_label(monkeypatch):
+    cfg = {"model": {"default": "m1", "provider": "custom", "base_url": "https://local.example/v1"}}
+    monkeypatch.setattr("hermes_cli.config.load_config", lambda *a, **k: cfg)
+    surface = build_error_surface_from_result(_failed_result("billing"), provider="custom")
+    assert surface["provider_label"] == "custom"

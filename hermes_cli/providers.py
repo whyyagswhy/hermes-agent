@@ -556,6 +556,55 @@ def custom_provider_slug(display_name: str, provider_key: str = "") -> str:
     return normalized if normalized.startswith("custom:") else f"custom:{normalized}"
 
 
+def configured_custom_provider_name(provider: str = "", base_url: str = "") -> str:
+    """Display name of a configured named custom endpoint for *provider* or *base_url*, or ""."""
+    try:
+        from hermes_cli.config import load_config
+
+        cfg = load_config() or {}
+    except Exception:  # health: allow BLE001 -- advisory display-name lookup; any config read failure keeps the caller's label
+        return ""
+    if not isinstance(cfg, dict):
+        return ""
+    raw_model = cfg.get("model")
+    model: dict = raw_model if isinstance(raw_model, dict) else {}
+    slug = str(provider or "").strip().lower()
+    url = str(base_url or "").strip().rstrip("/").lower()
+    if not url and slug in ("", "custom"):
+        url = str(model.get("base_url") or "").strip().rstrip("/").lower()
+    entries: list[tuple[str, dict]] = []
+    providers = cfg.get("providers")
+    if isinstance(providers, dict):
+        entries.extend((str(key), entry) for key, entry in providers.items() if isinstance(entry, dict))
+    legacy = cfg.get("custom_providers")
+    if isinstance(legacy, list):
+        entries.extend((str(entry.get("name") or ""), entry) for entry in legacy if isinstance(entry, dict))
+
+    def _label(key: str, entry: dict) -> str:
+        return str(entry.get("name") or key or "").strip()
+
+    def _entry_url(entry: dict) -> str:
+        return str(entry.get("base_url") or entry.get("url") or entry.get("api") or "").strip().rstrip("/").lower()
+
+    if slug.startswith("custom:"):
+        ident = slug.split(":", 1)[1]
+        for key, entry in entries:
+            label = _label(key, entry)
+            if ident in {key.lower(), label.lower(), custom_provider_slug(label, key).lower()}:
+                return label
+    elif slug == "custom":
+        active = str(model.get("provider") or "").strip().lower()
+        if active and active != "custom":
+            for key, entry in entries:
+                if active in {key.lower(), _label(key, entry).lower()}:
+                    return _label(key, entry)
+        if url:
+            for key, entry in entries:
+                if _entry_url(entry) == url:
+                    return _label(key, entry)
+    return ""
+
+
 def custom_provider_aliases(display_name: str, provider_key: str = "") -> frozenset[str]:
     """Return every current and legacy identity accepted for one endpoint."""
     aliases: set[str] = set()
