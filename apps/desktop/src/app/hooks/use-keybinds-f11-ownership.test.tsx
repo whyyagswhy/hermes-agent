@@ -36,6 +36,7 @@ interface ForwardedShortcut {
 /** Stand in for the preload bridge main uses to arbitrate F11. */
 function installF11Bridge() {
   const active = vi.fn()
+  const activeF5 = vi.fn()
   const forwarded: ((input: ForwardedShortcut) => void)[] = []
 
   Object.assign(window, {
@@ -45,14 +46,16 @@ function installF11Bridge() {
 
         return () => forwarded.splice(forwarded.indexOf(callback), 1)
       },
-      setF11ShortcutActive: active
+      setF11ShortcutActive: active,
+      setF5ShortcutActive: activeF5
     }
   })
 
   return {
     active,
     deliver: (input: ForwardedShortcut) => forwarded.forEach(callback => callback(input)),
-    last: () => active.mock.calls.at(-1)?.[0]
+    last: () => active.mock.calls.at(-1)?.[0],
+    lastF5: () => activeF5.mock.calls.at(-1)?.[0]
   }
 }
 
@@ -144,6 +147,23 @@ it('releases F11 ownership on unmount', async () => {
   cleanup()
 
   expect(bridge.last()).toBe(false)
+})
+
+// F5 ownership bridge: main swallows plain F5 on macOS so Chromium's reload
+// cannot fire under the system Dictation key (#179712), so the renderer tells
+// it when a binding, recording, or the focused terminal owns F5 instead.
+it('claims F5 while a saved plain f5 combo exists, and releases it when cleared', async () => {
+  const bridge = installF11Bridge()
+  const { setBinding } = await import('@/store/keybinds')
+
+  await mountKeybinds()
+  expect(bridge.lastF5()).toBe(false)
+
+  act(() => setBinding('session.undoArchive', ['f5']))
+  expect(bridge.lastF5()).toBe(true)
+
+  act(() => setBinding('session.undoArchive', []))
+  expect(bridge.lastF5()).toBe(false)
 })
 
 it('runs a saved f11 binding exactly once when the preview guest forwards F11', async () => {

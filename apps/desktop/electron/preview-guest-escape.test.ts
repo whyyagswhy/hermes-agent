@@ -191,6 +191,19 @@ describe('previewGuestInputAction', () => {
   it('keeps plain F11 as the fullscreen exit while the window is fullscreen', () => {
     expect(previewGuestInputAction({ key: 'F11', type: 'keyDown' }, true, NOT_MAC, 0, true)).toBe('toggle-fullscreen')
   })
+
+  // #179712: on macOS System Dictation activates on plain F5, and Chromium
+  // would also reload the guest page under the dictation session.
+  it('swallows plain F5 in a macOS preview guest so it does not reload under Dictation', () => {
+    expect(previewGuestInputAction({ key: 'F5', type: 'keyDown' }, false, MAC)).toBe('swallow')
+    expect(previewGuestInputAction({ isAutoRepeat: true, key: 'F5', type: 'keyDown' }, false, MAC)).toBe('swallow')
+  })
+
+  it('leaves F5 to the page off macOS and for modified chords', () => {
+    expect(previewGuestInputAction({ key: 'F5', type: 'keyDown' }, false, NOT_MAC)).toBeNull()
+    expect(previewGuestInputAction({ meta: true, key: 'F5', type: 'keyDown' }, false, MAC)).toBeNull()
+    expect(previewGuestInputAction({ shift: true, key: 'F5', type: 'keyDown' }, false, MAC)).toBeNull()
+  })
 })
 
 describe('hasClosePreviewFlag', () => {

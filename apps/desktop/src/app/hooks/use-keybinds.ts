@@ -599,6 +599,38 @@ export function useKeybinds(deps: KeybindRuntimeDeps): void {
   }, [])
 
   useEffect(() => {
+    // Main swallows plain F5 on macOS so Chromium's F5 reload cannot fire under
+    // the system Dictation key (#179712). The renderer owns it instead whenever
+    // a saved binding wants it, a recording is in flight, or the focused
+    // terminal is typing — otherwise F5 would be stolen from all three.
+    const updateF5Ownership = () => {
+      const hasF5Binding = $comboIndex.get().has('f5')
+      const terminalFocused = isFocusWithin('[data-interactive-terminal]')
+
+      window.hermesDesktop?.setF5ShortcutActive?.(hasF5Binding || $capture.get() !== null || terminalFocused)
+    }
+
+    const stopBindings = $comboIndex.subscribe(updateF5Ownership)
+    const stopCapture = $capture.subscribe(updateF5Ownership)
+
+    document.addEventListener('focusin', updateF5Ownership)
+    document.addEventListener('focusout', updateF5Ownership)
+    window.addEventListener('focus', updateF5Ownership)
+    window.addEventListener('blur', updateF5Ownership)
+    updateF5Ownership()
+
+    return () => {
+      stopBindings()
+      stopCapture()
+      document.removeEventListener('focusin', updateF5Ownership)
+      document.removeEventListener('focusout', updateF5Ownership)
+      window.removeEventListener('focus', updateF5Ownership)
+      window.removeEventListener('blur', updateF5Ownership)
+      window.hermesDesktop?.setF5ShortcutActive?.(false)
+    }
+  }, [])
+
+  useEffect(() => {
     // The Linux main process forwards Ctrl/Cmd+F because some compositors grab
     // it before the renderer sees the keydown (#81727). Run the registered
     // action, so the IPC path and the chord share one Settings-aware handler.

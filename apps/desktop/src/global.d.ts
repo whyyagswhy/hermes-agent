@@ -538,6 +538,9 @@ declare global {
       /** Tell main whether this window's plain F11 belongs to a renderer handler
        *  (a saved combo, keybind recording, or the focused integrated terminal). */
       setF11ShortcutActive?: (active: boolean) => void
+      /** Tell main whether this window's plain F5 belongs to a renderer handler
+       *  (a saved combo, keybind recording, or the focused integrated terminal). */
+      setF5ShortcutActive?: (active: boolean) => void
       /** Tell main whether this window's archive undo should claim ⌘Z. */
       setArchiveUndoShortcutActive?: (active: boolean) => void
       /** macOS Edit → Undo (tagged `menu`) and the claimed ⌘Z: run the archive restore. */

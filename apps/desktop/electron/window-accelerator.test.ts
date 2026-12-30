@@ -145,3 +145,22 @@ test('ignores F11 on macOS so Ctrl+Cmd+F remains the only fullscreen chord', () 
   assert.equal(windowAcceleratorAction(chord({ key: 'F11', control: true }), true), 'ignore')
   assert.equal(windowAcceleratorAction(chord({ key: 'f', control: true, meta: true }), true), 'ignore')
 })
+
+test('swallows plain F5 on macOS so Chromium does not reload under System Dictation (#179712)', () => {
+  assert.equal(windowAcceleratorAction(chord({ key: 'F5' }), true), 'swallow')
+  assert.equal(windowAcceleratorAction(chord({ key: 'F5' }), true, 0), 'swallow')
+  assert.equal(windowAcceleratorAction(chord({ key: 'F5', isAutoRepeat: true }), true), 'swallow')
+})
+
+test('leaves F5 to a renderer handler that owns it (#179712)', () => {
+  assert.equal(windowAcceleratorAction(chord({ key: 'F5' }), true, 0, false, true), 'ignore')
+  assert.equal(windowAcceleratorAction(chord({ key: 'F5', isAutoRepeat: true }), true, 0, false, true), 'ignore')
+})
+
+test('leaves F5 to the page off macOS and for modified chords', () => {
+  assert.equal(windowAcceleratorAction(chord({ key: 'F5' }), false), 'ignore')
+  assert.equal(windowAcceleratorAction(chord({ key: 'F5', meta: true }), true), 'ignore')
+  assert.equal(windowAcceleratorAction(chord({ key: 'F5', shift: true }), true), 'ignore')
+  assert.equal(windowAcceleratorAction(chord({ key: 'F5', control: true }), true), 'ignore')
+  assert.equal(windowAcceleratorAction(chord({ key: 'F5', alt: true }), true), 'ignore')
+})

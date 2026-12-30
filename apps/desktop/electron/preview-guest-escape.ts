@@ -14,7 +14,7 @@
  * is unit-testable without a live guest.
  */
 
-import { f11FullscreenAction, FOCUS_GRACE_MS } from './window-accelerator'
+import { f11FullscreenAction, f5DictationAction, FOCUS_GRACE_MS } from './window-accelerator'
 
 export type PreviewGuestInputAction =
   | 'close-preview'
@@ -84,6 +84,12 @@ export function previewGuestInputAction(
     }
 
     return fullscreen
+  }
+
+  const dictation = f5DictationAction(input, isMac)
+
+  if (dictation !== null) {
+    return dictation
   }
 
   if (input.isAutoRepeat) {

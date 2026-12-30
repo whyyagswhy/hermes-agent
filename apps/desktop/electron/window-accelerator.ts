@@ -46,6 +46,25 @@ export function f11FullscreenAction(
   return input.isAutoRepeat ? 'swallow' : 'toggle-fullscreen'
 }
 
+/**
+ * macOS System Dictation activates as an input method on plain F5 while the
+ * keypress still reaches the window; Chromium would also treat F5 as reload,
+ * reloading the app under the dictation session (#179712). Claim the key so
+ * only the system input method acts on it. When the renderer owns F5 (a saved
+ * binding, keybind recording, or the focused terminal) it is left alone.
+ */
+export function f5DictationAction(
+  input: WindowAcceleratorInput,
+  isMac: boolean,
+  rendererOwned = false
+): 'swallow' | null {
+  if (!isMac || rendererOwned || input.key !== 'F5' || input.control || input.alt || input.meta || input.shift) {
+    return null
+  }
+
+  return 'swallow'
+}
+
 /** The subset of a BrowserWindow the `toggle-fullscreen` action needs. */
 export interface FullscreenWindow {
   isDestroyed(): boolean
@@ -77,13 +96,15 @@ export function toggleWindowFullscreen(window: FullscreenWindow | null | undefin
  *
  * `f11RendererOwned` only affects F11: when the renderer reported it owns the
  * key, F11 (and its repeats) is 'ignore'd — no preventDefault — and Close Tab
- * / Reload claiming is unchanged.
+ * / Reload claiming is unchanged. `f5RendererOwned` does the same for the
+ * macOS F5 dictation swallow.
  */
 export function windowAcceleratorAction(
   input: WindowAcceleratorInput,
   isMac: boolean,
   msSinceFocus = Number.POSITIVE_INFINITY,
-  f11RendererOwned = false
+  f11RendererOwned = false,
+  f5RendererOwned = false
 ): WindowAcceleratorAction {
   if (input.type !== 'keyDown') {
     return 'ignore'
@@ -93,6 +114,12 @@ export function windowAcceleratorAction(
 
   if (fullscreen !== null) {
     return fullscreen
+  }
+
+  const dictation = f5DictationAction(input, isMac, f5RendererOwned)
+
+  if (dictation !== null) {
+    return dictation
   }
 
   const key = String(input.key || '')

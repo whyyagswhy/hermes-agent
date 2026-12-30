@@ -2011,8 +2011,7 @@ const remoteHeaderSessions = new WeakSet<object>()
 const remoteWsHeaderStore = createRemoteWsHeaderStore()
 const previewWatchers = new Map()
 let previewShortcutActive = false
-const f12ShortcutActiveWindows = new Set<number>()
-const f11ShortcutActiveWindows = new Set<number>()
+const f12ShortcutActiveWindows = new Set<number>(), f11ShortcutActiveWindows = new Set<number>(), f5ShortcutActiveWindows = new Set<number>()
 
 let bootProgressState = {
   error: null,
@@ -6000,7 +5999,7 @@ function installPreviewShortcut(window) {
       input,
       IS_MAC,
       windowFocusClock.msSinceFocus(window),
-      f11ShortcutActiveWindows.has(window.webContents.id)
+      f11ShortcutActiveWindows.has(window.webContents.id), f5ShortcutActiveWindows.has(window.webContents.id)
     )
 
     // A ⌘W/⌘R that auto-repeats or lands right as focus arrives belongs to
@@ -14175,6 +14174,7 @@ registerEditMenuShortcuts()
 
 registerWindowShortcutOwnership(ipcMain, app, f12ShortcutActiveWindows, 'hermes:f12ShortcutActive')
 registerWindowShortcutOwnership(ipcMain, app, f11ShortcutActiveWindows, 'hermes:f11ShortcutActive')
+registerWindowShortcutOwnership(ipcMain, app, f5ShortcutActiveWindows, 'hermes:f5ShortcutActive')
 
 ipcMain.handle('hermes:requestMicrophoneAccess', async () => {
   if (!IS_MAC || typeof systemPreferences.askForMediaAccess !== 'function') {
