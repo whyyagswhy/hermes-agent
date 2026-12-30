@@ -159,6 +159,34 @@ def _require_platform(platform_id: str) -> dict[str, Any]:
     return entry
 
 
+def _scoped_plugin_configured(platform_id: str, plat_cfg: dict[str, Any]) -> bool:
+    """Ask a platform plugin's own connectivity check under the active profile scope.
+
+    Some plugins keep their credentials outside the profile's .env (e.g. an app pairing file), so
+    checking required_env alone reports a connected secondary profile as not configured."""
+    try:
+        from gateway.platform_registry import platform_registry
+        registered = platform_registry.get(platform_id)
+    except Exception:  # health: allow BLE001 -- registry lookup is best-effort status probing
+        return False
+    if registered is None:
+        return False
+    check = registered.is_connected if registered.is_connected is not None else registered.validate_config
+    if check is None:
+        return False
+    try:
+        from dataclasses import replace
+        from gateway.config import PlatformConfig
+        base = PlatformConfig.from_dict(plat_cfg)
+        if registered.is_connected is not None:
+            from gateway.config_env import _plugin_is_configured, _plugin_probe_seed
+            return _plugin_is_configured(registered, base, _plugin_probe_seed(registered))
+        return bool(check(replace(base, enabled=True)))
+    except Exception:  # health: allow BLE001 -- one plugin's credential probe must not blank the page
+        _log.debug("Profile-scoped plugin status for %s failed", platform_id, exc_info=True)
+        return False
+
+
 def _platform_enablement(
     platform_id: str, entry: dict[str, Any], env_on_disk: dict[str, str], scoped: bool,
     source_keys: Collection[str] = (), read_config: Optional[Callable[[], Any]] = None,
@@ -179,6 +207,7 @@ def _platform_enablement(
             if status is not None:
                 enabled, configured = status  # token-free built-in: nothing to judge but the gateway's verdict
             else:
+                configured = configured or _scoped_plugin_configured(platform_id, plat_cfg)
                 # Setup writes credentials without a platforms entry; explicit disable wins.
                 raw_enabled = plat_cfg.get("enabled")
                 enabled = False if raw_enabled is False else bool(raw_enabled) or configured
