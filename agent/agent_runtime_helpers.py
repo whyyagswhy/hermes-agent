@@ -958,14 +958,14 @@ def restore_primary_runtime(agent) -> bool:
     rt = agent._primary_runtime
     primary_provider = str((rt or {}).get("provider") or "").strip().lower()
     primary_model = str((rt or {}).get("model") or "").strip()
-    from agent.fallback_cooldown import _is_entitlement_rejected, is_rate_limit_cooldown_active
+    from agent.fallback_cooldown import _is_content_policy_blocked, _is_entitlement_rejected, is_rate_limit_cooldown_active
     from hermes_cli.chat_catalog import is_known_non_chat_model
     if primary_model and (
-        _is_entitlement_rejected(agent, primary_provider, primary_model)
+        _is_entitlement_rejected(agent, primary_provider, primary_model) or _is_content_policy_blocked(agent, primary_provider, primary_model)
         or is_known_non_chat_model(primary_model)
     ):
-        # Unentitled (#106475) or already known non-chat: restoring would announce a recovery
-        # that was never verified and re-fail every turn. Stay on the fallback.
+        # Unentitled (#106475), safety-refused (#176778), or already known non-chat: restoring
+        # would announce a recovery that was never verified and re-fail every turn. Stay on the fallback.
         return False
     primary_runtime_base_url = str((rt or {}).get("base_url") or "")
 
@@ -1849,7 +1849,7 @@ def _finish_switch(agent, new_provider, old_norm, new_norm) -> None:
     agent._fallback_activated = False
     agent._pre_agent_fallback = agent._provider_fallback_active = False
     agent._provider_fallback_route = agent._explicit_route_api_key = None
-    agent._fallback_index = 0
+    agent._fallback_index, agent._content_policy_blocked_models = 0, set()
     agent._credential_pool_revert_id = None
     # On a deliberate provider swap, prune fallback entries targeting the OLD or NEW primary;
     # otherwise a failed turn silently re-activates the provider the user just rejected.

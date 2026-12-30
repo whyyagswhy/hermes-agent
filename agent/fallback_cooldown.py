@@ -151,6 +151,44 @@ def _mark_entitlement_rejected_model(agent, api_error) -> bool:
     return True
 
 
+def mark_content_policy_fallback(agent, provider: str | None = None, model: str | None = None) -> bool:
+    """Record the route a content-policy refusal sent to the fallback.
+
+    A safety refusal judges the whole thread, so returning to the same route on the next
+    turn re-trips it even when the new message is unrelated (#176778). Keep the session on the
+    fallback that answered until the user picks a model again. The recorded route is the one
+    that was refused, not necessarily the primary: a refusal on a fallback route must not bench
+    a healthy primary."""
+    if provider is None or model is None:
+        rt = getattr(agent, "_primary_runtime", None) or {}
+        provider = provider or rt.get("provider")
+        model = model or rt.get("model")
+    provider = str(provider or "").strip().lower()
+    model = str(model or "").strip()
+    if not provider or not model:
+        return False
+    blocked = getattr(agent, "_content_policy_blocked_models", None)
+    if blocked is None:
+        blocked = agent._content_policy_blocked_models = set()
+    blocked.add((provider, model))
+    logger.warning(
+        "Primary %s via %s refused by content policy; staying on the fallback model for this session",
+        model, provider,
+    )
+    return True
+
+
+def _is_content_policy_blocked(agent, provider: str, model: str) -> bool:
+    """True when (provider, model) was set aside after a content-policy refusal this session."""
+    blocked = getattr(agent, "_content_policy_blocked_models", None) or ()
+    if not blocked:
+        return False
+    if (provider, model) in blocked:
+        return True
+    from hermes_cli.model_normalize import normalize_model_for_provider
+    return (provider, normalize_model_for_provider(model, provider)) in blocked
+
+
 def is_rate_limit_cooldown_active(agent, now: float | None = None) -> bool:
     """True while the primary's armed cooldown has not reached its deadline. The one reader of
     ``_rate_limited_until`` as a decision; missing, ``None`` and ``0`` all mean no cooldown.
@@ -172,7 +210,11 @@ def primary_still_benched(agent) -> bool:
         return True
     provider, model = str(rt.get("provider") or "").strip().lower(), str(rt.get("model") or "").strip()
     from hermes_cli.chat_catalog import is_known_non_chat_model
-    return bool(model) and (_is_entitlement_rejected(agent, provider, model) or is_known_non_chat_model(model))
+    return bool(model) and (
+        _is_entitlement_rejected(agent, provider, model)
+        or _is_content_policy_blocked(agent, provider, model)
+        or is_known_non_chat_model(model)
+    )
 
 
 def _is_entitlement_rejected(agent, provider: str, model: str) -> bool:

@@ -413,7 +413,11 @@ def settle_unrecovered_error(
                 _label = _NONRETRYABLE_LABELS.get(classified.reason, f"Non-retryable error (HTTP {status_code})")
                 agent._buffer_diagnostic_status(f"⚠️ {_label} — trying fallback...")
             reset_at = error_context.get("reset_at") if isinstance(error_context, dict) else None
+            refused_provider, refused_model = agent.provider, agent.model
             if agent._try_activate_fallback(reason=classified.reason, reset_at=reset_at):
+                if classified.reason == FailoverReason.content_policy_blocked:
+                    from agent.fallback_cooldown import mark_content_policy_fallback
+                    mark_content_policy_fallback(agent, refused_provider, refused_model)
                 # Direct ``return _verdict("break")`` is load-bearing: the restart handler
                 # re-runs the pre-API preflight against the fallback's context window.
                 _arm_fallback_restart(agent, _retry)
@@ -447,7 +451,11 @@ def settle_unrecovered_error(
             if agent._has_pending_fallback():
                 agent._buffer_diagnostic_status(f"⚠️ Max retries ({max_retries}) exhausted — trying fallback...")
             reset_at = error_context.get("reset_at") if isinstance(error_context, dict) else None
+            refused_provider, refused_model = agent.provider, agent.model
             if agent._try_activate_fallback(reason=classified.reason, reset_at=reset_at):
+                if classified.reason == FailoverReason.content_policy_blocked:
+                    from agent.fallback_cooldown import mark_content_policy_fallback
+                    mark_content_policy_fallback(agent, refused_provider, refused_model)
                 # Direct ``return _verdict("break")`` is load-bearing: the restart handler
                 # re-runs the pre-API preflight against the fallback's context window.
                 _arm_fallback_restart(agent, _retry)

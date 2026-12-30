@@ -292,7 +292,10 @@ def _content_filter_fallback(st: _Trunc, _retry: TurnRetryState) -> Optional[Tru
         force=True, diagnostic=True,
     )
     agent._emit_diagnostic_status("Content filter terminated stream; switching to fallback...")
+    _refused_provider, _refused_model = agent.provider, agent.model
     if agent._try_activate_fallback(reason=FailoverReason.content_policy_blocked):
+        from agent.fallback_cooldown import mark_content_policy_fallback
+        mark_content_policy_fallback(agent, _refused_provider, _refused_model)
         logger.warning("%sContent filter terminated the stream — switched to fallback", agent.log_prefix)
         # Roll partial content back to the last clean turn so the fallback gets a
         # coherent continuation point; unmark survivors (their text left the partial).
@@ -820,7 +823,10 @@ def handle_content_policy_refusal(
     # Name the cause: without a reason the switch notice reads "unavailable (provider failure)",
     # while the same refusal raised as an HTTP 400 (DeepSeek's "Content Exists Risk") says
     # "content policy blocked the request" (#124874). Not a rate-limit reason, so no cooldown is armed.
+    _refused_provider, _refused_model = agent.provider, agent.model
     if agent._try_activate_fallback(reason=FailoverReason.content_policy_blocked):
+        from agent.fallback_cooldown import mark_content_policy_fallback
+        mark_content_policy_fallback(agent, _refused_provider, _refused_model)
         _arm_fallback_restart(agent, _retry)
         return RefusalVerdict("break", None)
 
